@@ -14,11 +14,14 @@ pub struct Texts {
     pub about_text: str
     pub about_unknown: str
     pub about_version: str
+    pub absence_hint: str
+    pub absence_saved: str
     pub activate: str
     pub activate_at: str
     pub activate_hint: str
     pub activate_timestamp: str
     pub activated: str
+    pub add_absence: str
     pub add_confirm: str
     pub add_date_without_time: str
     pub add_hours: str
@@ -38,6 +41,7 @@ pub struct Texts {
     pub copy_failed: str
     pub copy_link: str
     pub date: str
+    pub days_header: str
     pub delete: str
     pub difference: str
     pub difference_short: str
@@ -45,26 +49,35 @@ pub struct Texts {
     pub duration: str
     pub duration_hint: str
     pub duration_sign: str
+    pub edit_absence: str
     pub edit_hint: str
     pub edit_hours: str
     pub edit_timestamp: str
     pub entries: str
     pub entry_deleted: str
+    pub error_absence_range: str
     pub error_changed: str
     pub error_date: str
     pub error_duration: str
     pub error_export: str
     pub error_gone: str
     pub error_import: str
+    pub error_import_newer: str
+    pub error_nothing_to_mark: str
     pub error_range: str
     pub error_save: str
     pub error_time: str
+    pub error_vacation: str
     pub error_workday: str
     pub example_note: str
     pub export_button: str
     pub exported: str
     pub file_format: str
     pub go_to_today: str
+    pub half_day: str
+    pub holiday: str
+    pub holidays_header: str
+    pub holidays_in_period: str
     pub hours: str
     pub import_bad: str
     pub import_button: str
@@ -73,13 +86,17 @@ pub struct Texts {
     pub import_hint: str
     pub import_nothing: str
     pub import_plan: str
+    pub import_settings: str
+    pub import_settings_done: str
     pub import_title: str
+    pub import_unknown: str
     pub inactive: str
     pub inactive_count: str
     pub inactive_hint: str
     pub inactive_link_text: str
     pub insert_colon: str
     pub ios_storage_hint: str
+    pub json_hint: str
     pub jump_to_date: str
     pub kind_duration: str
     pub kind_inactive: str
@@ -89,6 +106,7 @@ pub struct Texts {
     pub links: str
     pub local_data: str
     pub main_navigation: str
+    pub many_days: str
     pub month_as_pdf: str
     pub month_total: str
     pub nav_export: str
@@ -104,6 +122,7 @@ pub struct Texts {
     pub not_found: str
     pub note: str
     pub nothing_added: str
+    pub one_day: str
     pub out: str
     pub pdf_created: str
     pub pdf_inactive_omitted: str
@@ -111,6 +130,7 @@ pub struct Texts {
     pub pdf_times: str
     pub pdf_title: str
     pub pdf_title_range: str
+    pub preset_all: str
     pub preset_last_month: str
     pub preset_this_month: str
     pub preset_this_week: str
@@ -121,6 +141,7 @@ pub struct Texts {
     pub previous_week: str
     pub range_first: str
     pub range_last: str
+    pub range_until: str
     pub reload: str
     pub running_since: str
     pub save: str
@@ -149,6 +170,18 @@ pub struct Texts {
     pub total: str
     pub undo: str
     pub update_available: str
+    pub vacation: str
+    pub vacation_allowance: str
+    pub vacation_balance: str
+    pub vacation_days_label: str
+    pub vacation_header: str
+    pub vacation_in_period: str
+    pub vacation_missing: str
+    pub vacation_settings: str
+    pub vacation_settings_hint: str
+    pub vacation_state: str
+    pub vacation_state_open: str
+    pub vacation_taken: str
     pub view_day: str
     pub view_month: str
     pub view_title: str
@@ -156,6 +189,7 @@ pub struct Texts {
     pub week_number: str
     pub week_title: str
     pub week_total: str
+    pub whole_day: str
     pub work_time: str
     pub workday_length: str
     pub workdays: str
@@ -215,11 +249,14 @@ priv fn english() -> Texts {
         about_text: "Time tracking, written in Blood"
         about_unknown: "unknown"
         about_version: "Version"
+        absence_hint: "Vacation is only entered on workdays which are not a public holiday. The target of these days becomes smaller."
+        absence_saved: "{0}: {1} entered."
         activate: "Activate"
         activate_at: "Activate timestamp {0}"
         activate_hint: "This timestamp does not count yet. Saving activates it with the time entered here."
         activate_timestamp: "Activate timestamp"
         activated: "Timestamp {0} activated."
+        add_absence: "Vacation / public holiday"
         add_confirm: "A link wants to add this timestamp. Do you want to add it?"
         add_date_without_time: "A date needs a time as well."
         add_hours: "Add hours"
@@ -239,6 +276,7 @@ priv fn english() -> Texts {
         copy_failed: "Copying is not possible here. Select the link and copy it."
         copy_link: "Copy link"
         date: "Date"
+        days_header: "Days"
         delete: "Delete"
         difference: "Difference"
         difference_short: "Diff."
@@ -246,26 +284,35 @@ priv fn english() -> Texts {
         duration: "Duration"
         duration_hint: "For example 1:30 or 1.5"
         duration_sign: "Add or subtract"
+        edit_absence: "Edit vacation / public holiday"
         edit_hint: "(edit)"
         edit_hours: "Edit hours"
         edit_timestamp: "Edit timestamp"
         entries: "Entries"
         entry_deleted: "Entry deleted."
+        error_absence_range: "The end date must not be before the start date, and the range must not exceed one year."
         error_changed: "This entry was changed in another window. Please check it and try again."
         error_date: "Please enter a valid date."
         error_duration: "Please enter a duration between 0:01 and 24:00, for example 1:30 or 1.5."
         error_export: "The export failed."
         error_gone: "This entry no longer exists."
         error_import: "This file is not a JSON export of Timekeeper."
+        error_import_newer: "This file was created by a newer version of the app. Please update the app first."
+        error_nothing_to_mark: "There is no day to enter: only free days, public holidays or days which are entered already."
         error_range: "The end date must not be before the start date, and the range must not exceed 10 years."
         error_save: "Saving failed. Please try again."
         error_time: "Please enter a valid time."
+        error_vacation: "Please enter a number of days between 0 and 366, for example 25 or 20.5."
         error_workday: "Please enter a length between 0:01 and 24:00, for example 8:24."
         example_note: "Text"
         export_button: "Export"
         exported: "Created {0}."
         file_format: "Format"
         go_to_today: "Go to today"
+        half_day: "Half day"
+        holiday: "Holiday"
+        holidays_header: "Holiday (days)"
+        holidays_in_period: "Public holidays in this period"
         hours: "Hours"
         import_bad: "Damaged entries, which are left out: {0}"
         import_button: "Import"
@@ -274,13 +321,17 @@ priv fn english() -> Texts {
         import_hint: "Takes a JSON export of this app or of the original Timekeeper. Entries which are only here stay, and of two versions the newer one wins. Entries which you have deleted come back if they are in the file."
         import_nothing: "There is nothing to import."
         import_plan: "New: {0}, changed: {1}, unchanged: {2}"
+        import_settings: "Take over the settings as well"
+        import_settings_done: "Settings taken over."
         import_title: "Import"
+        import_unknown: "Entries which need a newer version of the app and are left out: {0}"
         inactive: "Inactive"
         inactive_count: "{0} inactive"
         inactive_hint: "Inactive timestamps do not count until you activate them."
         inactive_link_text: "For automations such as geofencing, whose time is only a guide, add an inactive timestamp. It does not count until you activate it:"
         insert_colon: "Insert colon"
         ios_storage_hint: "On iPhone and iPad a link opens Safari, whose storage is separate from the installed app. To use links there, open the app in Safari instead of installing it."
+        json_hint: "Contains the entries of this period and all settings. For a complete backup choose \"Everything\"."
         jump_to_date: "Jump to date"
         kind_duration: "Duration"
         kind_inactive: "Timestamp (inactive)"
@@ -288,8 +339,9 @@ priv fn english() -> Texts {
         language: "Language"
         language_auto: "Automatic"
         links: "Links"
-        local_data: "All entries are stored only on this device. Export them regularly if you need a backup. A JSON file can be imported again."
+        local_data: "All data is stored only on this device. Export it regularly as JSON if you need a backup, which can be imported again."
         main_navigation: "Main navigation"
+        many_days: "{0} days"
         month_as_pdf: "Month as PDF"
         month_total: "Month total"
         nav_export: "Export"
@@ -305,6 +357,7 @@ priv fn english() -> Texts {
         not_found: "Page not found"
         note: "Note"
         nothing_added: "Nothing was added."
+        one_day: "{0} day"
         out: "Out"
         pdf_created: "Created on {0}"
         pdf_inactive_omitted: "Inactive timestamps not included: {0}"
@@ -312,6 +365,7 @@ priv fn english() -> Texts {
         pdf_times: "Times"
         pdf_title: "Working time {0}"
         pdf_title_range: "Working time {0} – {1}"
+        preset_all: "Everything"
         preset_last_month: "Last month"
         preset_this_month: "This month"
         preset_this_week: "This week"
@@ -322,6 +376,7 @@ priv fn english() -> Texts {
         previous_week: "Previous week"
         range_first: "From"
         range_last: "To"
+        range_until: "Until (including)"
         reload: "Reload"
         running_since: "Running: {0}"
         save: "Save"
@@ -350,6 +405,18 @@ priv fn english() -> Texts {
         total: "Total"
         undo: "Undo"
         update_available: "Update available"
+        vacation: "Vacation"
+        vacation_allowance: "Vacation allowance {0}"
+        vacation_balance: "Vacation balance {0}"
+        vacation_days_label: "Days of vacation {0}"
+        vacation_header: "Vacation (days)"
+        vacation_in_period: "Vacation in this period"
+        vacation_missing: "No vacation allowance is entered for {0}. You can do that in the settings."
+        vacation_settings: "Vacation per year"
+        vacation_settings_hint: "Your allowance for the calendar year, for example 25 or 20.5. What is left does not move to the next year by itself: add it to its number."
+        vacation_state: "Entered: {0}, left: {1}"
+        vacation_state_open: "Entered: {0}"
+        vacation_taken: "Vacation taken until {0}"
         view_day: "Day"
         view_month: "Month"
         view_title: "View"
@@ -357,6 +424,7 @@ priv fn english() -> Texts {
         week_number: "Week {0}"
         week_title: "Week {0}: {1} – {2}"
         week_total: "Week total"
+        whole_day: "Whole day"
         work_time: "Working time"
         workday_length: "Length of a workday (h:mm)"
         workdays: "Workdays"
@@ -386,11 +454,14 @@ priv fn german() -> Texts {
         about_text: "Zeiterfassung, geschrieben in Blood"
         about_unknown: "unbekannt"
         about_version: "Version"
+        absence_hint: "Ferien werden nur an Arbeitstagen eingetragen, die kein Feiertag sind. Das Soll dieser Tage sinkt entsprechend."
+        absence_saved: "{0}: {1} eingetragen."
         activate: "Aktivieren"
         activate_at: "Aktivieren: Zeitstempel {0}"
         activate_hint: "Dieser Zeitstempel zählt noch nicht. Beim Speichern wird er mit der hier eingetragenen Zeit aktiviert."
         activate_timestamp: "Zeitstempel aktivieren"
         activated: "Zeitstempel {0} aktiviert."
+        add_absence: "Ferien / Feiertag"
         add_confirm: "Ein Link möchte diesen Zeitstempel erfassen. Möchtest du ihn hinzufügen?"
         add_date_without_time: "Zu einem Datum gehört auch eine Zeit."
         add_hours: "Stunden erfassen"
@@ -410,6 +481,7 @@ priv fn german() -> Texts {
         copy_failed: "Kopieren ist hier nicht möglich. Markiere den Link und kopiere ihn."
         copy_link: "Link kopieren"
         date: "Datum"
+        days_header: "Tage"
         delete: "Löschen"
         difference: "Differenz"
         difference_short: "Diff."
@@ -417,26 +489,35 @@ priv fn german() -> Texts {
         duration: "Dauer"
         duration_hint: "Zum Beispiel 1:30 oder 1,5"
         duration_sign: "Addieren oder abziehen"
+        edit_absence: "Ferien / Feiertag bearbeiten"
         edit_hint: "(bearbeiten)"
         edit_hours: "Stunden bearbeiten"
         edit_timestamp: "Zeitstempel bearbeiten"
         entries: "Einträge"
         entry_deleted: "Eintrag gelöscht."
+        error_absence_range: "Das Enddatum darf nicht vor dem Startdatum liegen, und der Zeitraum darf höchstens ein Jahr umfassen."
         error_changed: "Dieser Eintrag wurde in einem anderen Fenster geändert. Bitte prüfe ihn und versuche es erneut."
         error_date: "Bitte gib ein gültiges Datum ein."
         error_duration: "Bitte gib eine Dauer zwischen 0:01 und 24:00 ein, zum Beispiel 1:30 oder 1,5."
         error_export: "Der Export ist fehlgeschlagen."
         error_gone: "Dieser Eintrag existiert nicht mehr."
         error_import: "Diese Datei ist kein JSON-Export von Timekeeper."
+        error_import_newer: "Diese Datei stammt von einer neueren Version der App. Bitte aktualisiere zuerst die App."
+        error_nothing_to_mark: "Es gibt keinen Tag einzutragen: nur freie Tage, Feiertage oder bereits eingetragene Tage."
         error_range: "Das Enddatum darf nicht vor dem Startdatum liegen, und der Zeitraum darf höchstens 10 Jahre umfassen."
         error_save: "Speichern fehlgeschlagen. Bitte versuche es erneut."
         error_time: "Bitte gib eine gültige Zeit ein."
+        error_vacation: "Bitte gib eine Anzahl Tage zwischen 0 und 366 ein, zum Beispiel 25 oder 20.5."
         error_workday: "Bitte gib eine Länge zwischen 0:01 und 24:00 ein, zum Beispiel 8:24."
         example_note: "Text"
         export_button: "Exportieren"
         exported: "{0} wurde erstellt."
         file_format: "Format"
         go_to_today: "Zu heute"
+        half_day: "Halber Tag"
+        holiday: "Feiertag"
+        holidays_header: "Feiertag (Tage)"
+        holidays_in_period: "Feiertage in diesem Zeitraum"
         hours: "Stunden"
         import_bad: "Beschädigte Einträge, die ausgelassen werden: {0}"
         import_button: "Importieren"
@@ -445,13 +526,17 @@ priv fn german() -> Texts {
         import_hint: "Übernimmt einen JSON-Export dieser App oder des ursprünglichen Timekeepers. Einträge, die es nur hier gibt, bleiben, und von zwei Versionen gewinnt die neuere. Gelöschte Einträge kommen zurück, wenn sie in der Datei stehen."
         import_nothing: "Es gibt nichts zu importieren."
         import_plan: "Neu: {0}, geändert: {1}, unverändert: {2}"
+        import_settings: "Einstellungen auch übernehmen"
+        import_settings_done: "Einstellungen übernommen."
         import_title: "Import"
+        import_unknown: "Einträge, die eine neuere Version der App brauchen und ausgelassen werden: {0}"
         inactive: "Inaktiv"
         inactive_count: "{0} inaktiv"
         inactive_hint: "Inaktive Zeitstempel zählen erst, wenn du sie aktivierst."
         inactive_link_text: "Für Automationen wie Geofencing, deren Zeit nur der Orientierung dient, erfasst du einen inaktiven Zeitstempel. Er zählt erst, wenn du ihn aktivierst:"
         insert_colon: "Doppelpunkt einfügen"
         ios_storage_hint: "Auf iPhone und iPad öffnet ein Link Safari, dessen Speicher von der installierten App getrennt ist. Wenn du dort Links verwenden willst, öffne die App in Safari, statt sie zu installieren."
+        json_hint: "Enthält die Einträge dieses Zeitraums und alle Einstellungen. Für eine vollständige Sicherung wähle «Alles»."
         jump_to_date: "Zu Datum springen"
         kind_duration: "Dauer"
         kind_inactive: "Zeitstempel (inaktiv)"
@@ -459,8 +544,9 @@ priv fn german() -> Texts {
         language: "Sprache"
         language_auto: "Automatisch"
         links: "Links"
-        local_data: "Alle Einträge sind nur auf diesem Gerät gespeichert. Exportiere sie regelmässig, wenn du eine Sicherung brauchst. Eine JSON-Datei lässt sich wieder importieren."
+        local_data: "Alle Daten sind nur auf diesem Gerät gespeichert. Exportiere sie regelmässig als JSON, wenn du eine Sicherung brauchst, die sich wieder importieren lässt."
         main_navigation: "Hauptnavigation"
+        many_days: "{0} Tage"
         month_as_pdf: "Monat als PDF"
         month_total: "Monatstotal"
         nav_export: "Export"
@@ -476,6 +562,7 @@ priv fn german() -> Texts {
         not_found: "Seite nicht gefunden"
         note: "Notiz"
         nothing_added: "Es wurde nichts erfasst."
+        one_day: "{0} Tag"
         out: "Aus"
         pdf_created: "Erstellt am {0}"
         pdf_inactive_omitted: "Nicht enthaltene inaktive Zeitstempel: {0}"
@@ -483,6 +570,7 @@ priv fn german() -> Texts {
         pdf_times: "Zeiten"
         pdf_title: "Arbeitszeit {0}"
         pdf_title_range: "Arbeitszeit {0} – {1}"
+        preset_all: "Alles"
         preset_last_month: "Letzter Monat"
         preset_this_month: "Dieser Monat"
         preset_this_week: "Diese Woche"
@@ -493,6 +581,7 @@ priv fn german() -> Texts {
         previous_week: "Vorherige Woche"
         range_first: "Von"
         range_last: "Bis"
+        range_until: "Bis und mit"
         reload: "Neu laden"
         running_since: "Läuft: {0}"
         save: "Speichern"
@@ -521,6 +610,18 @@ priv fn german() -> Texts {
         total: "Total"
         undo: "Rückgängig"
         update_available: "Update verfügbar"
+        vacation: "Ferien"
+        vacation_allowance: "Ferienanspruch {0}"
+        vacation_balance: "Feriensaldo {0}"
+        vacation_days_label: "Ferientage {0}"
+        vacation_header: "Ferien (Tage)"
+        vacation_in_period: "Ferien in diesem Zeitraum"
+        vacation_missing: "Für {0} ist kein Ferienanspruch erfasst. Das geht in den Einstellungen."
+        vacation_settings: "Ferien pro Jahr"
+        vacation_settings_hint: "Dein Anspruch für das Kalenderjahr, zum Beispiel 25 oder 20.5. Ein Rest geht nicht von selbst ins nächste Jahr über: Zähle ihn dort dazu."
+        vacation_state: "Eingetragen: {0}, übrig: {1}"
+        vacation_state_open: "Eingetragen: {0}"
+        vacation_taken: "Ferien bezogen bis {0}"
         view_day: "Tag"
         view_month: "Monat"
         view_title: "Ansicht"
@@ -528,6 +629,7 @@ priv fn german() -> Texts {
         week_number: "KW {0}"
         week_title: "KW {0}: {1} – {2}"
         week_total: "Wochentotal"
+        whole_day: "Ganzer Tag"
         work_time: "Arbeitszeit"
         workday_length: "Länge eines Arbeitstags (h:mm)"
         workdays: "Arbeitstage"

@@ -10,6 +10,7 @@ pub const LINK_LIMIT: u64 = 2
 pub const LINK_WINDOW: i64 = 15
 
 priv const MAX_EXPORT_DAYS: i64 = 3660
+priv const MAX_ABSENCE_DAYS: i64 = 366
 
 @derive(Copy, Eq, Show)
 pub enum Route {
@@ -36,6 +37,9 @@ pub enum Problem {
     Changed
     Export
     Import
+    ImportNewer
+    AbsenceRange
+    NothingToMark
     LinkDate
     LinkTime
     LinkDateWithoutTime
@@ -44,10 +48,13 @@ pub enum Problem {
     LinkText
 }
 
+@derive(Copy, Eq, Show)
+pub enum DialogKind { Stamp, Hours, Absence }
+
 pub struct Dialog {
     /// Tells the browser that this is not the previous dialog.
     pub key: i64
-    pub is_stamp: bool
+    pub kind: DialogKind
     /// The entry in the version which the user has seen, or `.None` to add one.
     pub shown: Option<Entry>
     pub day: i64
@@ -58,6 +65,8 @@ pub enum Undo {
     Delete(str)
     Restore(Entry)
     Deactivate(str)
+    /// The absences which were entered together.
+    Remove(Vec<Entry>)
 }
 
 pub struct Toast { pub id: i64, pub text: str, pub undo: Option<Undo> }
@@ -75,6 +84,8 @@ pub struct ExportForm {
     pub first: str
     pub last: str
     pub format: FileFormat
+    /// The user has chosen the period. Until then it follows the format.
+    pub chosen: bool
     pub problem: Option<Problem>
     pub done: str
 }
@@ -87,6 +98,9 @@ priv enum Change {
     /// An entry which a link adds without asking, and the times of such entries.
     Link { entry: Entry, times: Vec<i64> }
     Import(ImportPlan)
+    /// All of them or none.
+    AddAll(Vec<Entry>)
+    RemoveAll(Vec<Entry>)
 }
 
 /// What happens as soon as the change is stored.
@@ -137,6 +151,8 @@ pub struct State {
     pub build: Build
     pub workday: str
     pub workday_wrong: bool
+    /// The year and the text of an allowance which cannot be read.
+    pub vacation_wrong: Option<(i64, str)>
     pub copied: Option<bool>
     pub update_available: bool
     /// Content of the last export.
@@ -169,11 +185,12 @@ pub fn State.new() -> State {
         toast: .None
         problem: .None
         add: .Adding
-        form: ExportForm { first: "", last: "", format: .Excel, problem: .None, done: "" }
+        form: ExportForm { first: "", last: "", format: .Excel, chosen: false, problem: .None, done: "" }
         imported: .Idle
         build: Build { version: "", commit: "", is_changed: false, time: Stamp { local: 0, offset: 0 } }
         workday: ""
         workday_wrong: false
+        vacation_wrong: .None
         copied: .None
         update_available: false
         file: []
@@ -263,7 +280,7 @@ priv fn State.read_data(mut s: State, at: std.json.Cursor) {
     s.entries = entries
 
     let before = format_duration(s.settings.workday)
-    s.settings = if (try at.opt_field("settings")).ok() is .Some(.Some(found)) { read_settings(found) } else { Settings.default() }
+    s.settings = if (try at.opt_field("settings")).ok() is .Some(.Some(found)) { read_settings(found, Settings.default()) } else { Settings.default() }
     // An input which the user has just edited keeps its text.
     if s.workday == before { s.workday = format_duration(s.settings.workday) }
 
@@ -314,8 +331,9 @@ priv fn State.reset_page(mut s: State) {
     s.imported = .Idle
     s.workday = format_duration(s.settings.workday)
     s.workday_wrong = false
+    s.vacation_wrong = .None
     let month = month_of(s.now.today)
-    s.form = ExportForm { first: iso(month.first), last: iso(month.last), format: .Excel, problem: .None, done: "" }
+    s.form = ExportForm { first: iso(month.first), last: iso(month.last), format: .Excel, chosen: false, problem: .None, done: "" }
     s.effects.focus = true
 }
 
@@ -418,8 +436,13 @@ priv fn State.store_added(mut s: State, move change: Change, entry: Entry) {
 // --- Changes ---
 
 priv fn State.new_entry(s: State, day: i64, value: Value, note: str, inactive: bool) -> Entry {
+    s.new_entry_of(0, day, value, note, inactive)
+}
+
+/// `number` makes the ids of entries different which are added at once.
+priv fn State.new_entry_of(s: State, number: u64, day: i64, value: Value, note: str, inactive: bool) -> Entry {
     let ms = std.num.max(s.moment.ms, 0).to_u64() & 0xffff_ffff_ffff
-    let id = std.Uuid.v7_from(ms, s.moment.more_random & 0xfff, s.moment.random & std.uuid.LOW_BITS)
+    let id = std.Uuid.v7_from(ms, s.moment.more_random & 0xfff, (s.moment.random ^ number) & std.uuid.LOW_BITS)
     Entry { id: id.text(), day, value, note: note.trim(), inactive, modified: s.moment.ms }
 }
 
@@ -457,7 +480,25 @@ priv fn State.store(mut s: State, move pending: Pending) {
             for item in plan.incoming {
                 if !first { out.push(",") }
                 first = false
-                out.push("{\"id\":${json_text(item.entry.id)},\"expected\":${item.expected},\"entry\":${entry_json(item.entry)}}")
+                push_write(mut out, item.entry, item.expected, false)
+            }
+            out.push("]")
+            if plan.take_settings && plan.settings is .Some(settings) { out.push(",\"settings\":${settings_json(settings)}") }
+        }
+        .AddAll(entries) => {
+            out.push("\"entries\":[")
+            for i in 0..entries.len() {
+                if i > 0 { out.push(",") }
+                valid = valid && is_valid(entries[i])
+                push_write(mut out, entries[i], 0, false)
+            }
+            out.push("]")
+        }
+        .RemoveAll(entries) => {
+            out.push("\"entries\":[")
+            for i in 0..entries.len() {
+                if i > 0 { out.push(",") }
+                push_write(mut out, entries[i], entries[i].modified, true)
             }
             out.push("]")
         }
@@ -469,6 +510,11 @@ priv fn State.store(mut s: State, move pending: Pending) {
     }
     s.effects.write = out
     s.pending = .Some(pending)
+}
+
+priv fn push_write(mut out: str, entry: Entry, expected: i64, removes: bool) {
+    let new = if removes { "null" } else { entry_json(entry) }
+    out.push("{\"id\":${json_text(entry.id)},\"expected\":$expected,\"entry\":$new}")
 }
 
 priv fn numbers(values: Vec<i64>) -> str {
@@ -515,6 +561,12 @@ priv fn State.finish_pending(mut s: State, ok: bool, changed: bool) needs { Zone
             s.link_times = times
         }
         .Import(plan) => s.take_over(plan)
+        .AddAll(entries) => {
+            for entry in entries { s.entries.push(entry.clone()) }
+        }
+        .RemoveAll(entries) => {
+            for entry in entries { s.remove(entry.id) }
+        }
     }
     s.dialog = .None
     s.problem = .None
@@ -548,9 +600,10 @@ priv fn State.act(mut s: State, name: str, arg: str, at: std.json.Cursor) needs 
     match name {
         "stamp" => s.stamp()
         "activate" => s.set_inactive(arg, false)
-        "add-timestamp" => s.open_dialog(true, .None)
-        "add-hours" => s.open_dialog(false, .None)
-        "edit" => if s.find(arg) is .Some(e) { s.open_dialog(e.is_stamp(), .Some(e)) }
+        "add-timestamp" => s.open_dialog(.Stamp, .None)
+        "add-hours" => s.open_dialog(.Hours, .None)
+        "add-absence" => s.open_dialog(.Absence, .None)
+        "edit" => if s.find(arg) is .Some(e) { s.open_dialog(dialog_kind(e), .Some(e)) }
         "dialog-close" => if s.dialog is .Some(d) && "${d.key}" == arg { s.dialog = .None }
         "dialog-save" => s.save_dialog(at)
         "dialog-delete" => s.delete_shown()
@@ -558,6 +611,7 @@ priv fn State.act(mut s: State, name: str, arg: str, at: std.json.Cursor) needs 
         "toast-close" => s.end_toast(arg)
         "confirm" => s.confirm_link()
         "import" => s.confirm_import()
+        "import-settings" => s.toggle_import_settings()
         "import-cancel" => s.imported = .Idle
         "preset" => s.apply_preset(arg)
         "export" => s.export_form()
@@ -613,6 +667,12 @@ priv fn State.undo(mut s: State, id: str) {
     match move toast.undo {
         .Some(.Delete(entry)) => s.delete(entry, "", .None)
         .Some(.Deactivate(entry)) => s.set_inactive(entry, true)
+        .Some(.Remove(entries)) => {
+            // In their current version, and without those which were deleted since.
+            let current: Vec<Entry> = []
+            for e in entries { if s.find(e.id) is .Some(found) { current.push(found) } }
+            if !current.is_empty() { s.store(Pending { change: .RemoveAll(current), text: "", undo: .None, go: "", replace: false }) }
+        }
         .Some(.Restore(entry)) => {
             entry.modified = std.num.max(s.moment.ms, entry.modified + 1)
             s.store(Pending { change: .Put { entry, expected: 0 }, text: "", undo: .None, go: "", replace: false })
@@ -635,9 +695,17 @@ priv fn State.confirm_link(mut s: State) {
 
 // --- The dialog ---
 
-priv fn State.open_dialog(mut s: State, is_stamp: bool, move shown: Option<Entry>) {
+priv fn dialog_kind(e: Entry) -> DialogKind {
+    match e.value {
+        .At(_) => .Stamp
+        .Amount(_) => .Hours
+        .Off { .. } => .Absence
+    }
+}
+
+priv fn State.open_dialog(mut s: State, kind: DialogKind, move shown: Option<Entry>) {
     s.counter += 1
-    s.dialog = .Some(Dialog { key: s.counter, is_stamp, shown, day: s.shown_day(), problem: .None })
+    s.dialog = .Some(Dialog { key: s.counter, kind, shown, day: s.shown_day(), problem: .None })
 }
 
 priv fn State.delete_shown(mut s: State) {
@@ -652,7 +720,7 @@ priv fn State.delete_shown(mut s: State) {
 priv fn State.save_dialog(mut s: State, at: std.json.Cursor) needs { Zone } {
     let .Some(fields) = (try at.opt_field("fields")).ok() ?? .None else { return }
     let .Some(dialog) = std.mem.replace(mut s.dialog, .None) else { return }
-    let result = s.read_dialog(dialog, fields)
+    let result = if dialog.kind == .Absence { s.read_absence(dialog, fields) } else { s.read_dialog(dialog, fields) }
     let day = dialog.day
     dialog.problem = .None
     s.dialog = .Some(dialog)
@@ -663,9 +731,71 @@ priv fn State.save_dialog(mut s: State, at: std.json.Cursor) needs { Zone } {
             if change is .Put { entry, expected: _ } && entry.day != day {
                 text = fill(s.texts().saved_on_day, [s.locale().short_date(entry.day)])
             }
-            s.store(Pending { change, text, undo: .None, go: "", replace: false })
+            let undo: Option<Undo> = .None
+            if change is .AddAll(entries) {
+                text = s.absence_text(entries)
+                undo = .Some(.Remove(entries.clone()))
+            }
+            s.store(Pending { change, text, undo, go: "", replace: false })
         }
     }
+}
+
+/// For example `Ferien: 5 Tage eingetragen.`
+priv fn State.absence_text(s: State, entries: Vec<Entry>) -> str {
+    let t = s.texts()
+    let name = ""
+    let sum: i64 = 0
+    for e in entries {
+        if e.value is .Off { kind, days } {
+            name = absence_name(kind, t)
+            let off = off_on(e.day, absences_in(s.entries, Range { first: e.day, last: e.day }), s.settings)
+            sum += if kind == .Vacation { std.num.min(days, FULL_DAY - off.vacation - off.holiday) } else { days }
+        }
+    }
+    fill(t.absence_saved, [name, days_text(sum, t, s.locale())])
+}
+
+/// Adds an entry for every day of the range which can be taken, or changes the shown one.
+priv fn State.read_absence(s: State, dialog: Dialog, fields: std.json.Cursor) -> Result<Change, Problem> {
+    let .Some(first) = parse_day(text_of(fields, "date")) else { return .Err(.Date) }
+    let note = text_of(fields, "note").trim().clone()
+    let kind = if text_of(fields, "kind") == "holiday" { Absence.Holiday } else { Absence.Vacation }
+    let half = text_of(fields, "part") == "half"
+
+    if dialog.shown is .Some(shown) {
+        let .Some(old) = s.find(shown.id) else { return .Err(.Gone) }
+        let .Off { kind: shown_kind, days: shown_days } = shown.value else { return .Err(.Gone) }
+        let new = old.clone()
+        // An import can bring other parts of a day. They stay unless the user chooses something else.
+        let days = if half == (shown_days == HALF_DAY) { shown_days } else if half { HALF_DAY } else { FULL_DAY }
+        if kind != shown_kind || days != shown_days { new.value = .Off { kind, days } }
+        if note != shown.note { new.note = note }
+        if first != shown.day { new.day = first }
+        if kind == .Vacation && (kind != shown_kind || first != shown.day) && !s.settings.is_workday(first) { return .Err(.NothingToMark) }
+        return .Ok(s.replace(old, new))
+    }
+
+    let until = text_of(fields, "until")
+    let last = first
+    if !until.is_empty() {
+        let .Some(found) = parse_day(until) else { return .Err(.Date) }
+        last = found
+    }
+    if last < first || last - first >= MAX_ABSENCE_DAYS { return .Err(.AbsenceRange) }
+    let present = absences_in(s.entries, Range { first, last })
+    let entries: Vec<Entry> = []
+    for day in first..=last {
+        let of_day: Vec<Entry> = []
+        for e in present { if e.day == day { of_day.push(e.clone()) } }
+        let off = off_on(day, of_day, s.settings)
+        let is_free = if kind == .Vacation { !s.settings.is_workday(day) || off.vacation + off.holiday >= FULL_DAY } else { off.holiday >= FULL_DAY }
+        if !is_free {
+            let value = Value.Off { kind, days: if half { HALF_DAY } else { FULL_DAY } }
+            entries.push(s.new_entry_of(entries.len(), day, value, note, false))
+        }
+    }
+    if entries.is_empty() { .Err(.NothingToMark) } else { .Ok(.AddAll(entries)) }
 }
 
 /// The change which the dialog describes. Another window can have stored a newer version since the dialog was
@@ -675,7 +805,7 @@ priv fn State.read_dialog(s: State, dialog: Dialog, fields: std.json.Cursor) -> 
     let note = text_of(fields, "note").trim().clone()
     let minute: i64 = 0
     let amount: i64 = 0
-    if dialog.is_stamp {
+    if dialog.kind == .Stamp {
         let .Some(found) = parse_time(text_of(fields, "time")) else { return .Err(.Time) }
         minute = found
     } else {
@@ -686,7 +816,7 @@ priv fn State.read_dialog(s: State, dialog: Dialog, fields: std.json.Cursor) -> 
     }
 
     let .Some(shown) = dialog.shown else {
-        let value = if dialog.is_stamp { Value.At(resolve_local(day, minute)) } else { Value.Amount(amount) }
+        let value = if dialog.kind == .Stamp { Value.At(resolve_local(day, minute)) } else { Value.Amount(amount) }
         let entry_day = if value is .At(stamp) { stamp.day() } else { day }
         return .Ok(.Put { entry: s.new_entry(entry_day, value, note, false), expected: 0 })
     }
@@ -694,7 +824,7 @@ priv fn State.read_dialog(s: State, dialog: Dialog, fields: std.json.Cursor) -> 
 
     let new = old.clone()
     if note != shown.note { new.note = note }
-    if dialog.is_stamp {
+    if dialog.kind == .Stamp {
         // Date and time belong together. Taking one from each version would give a time which nobody has entered.
         let moved = day != shown.day || minute != shown.minute()
         if moved {
@@ -724,10 +854,22 @@ priv fn State.change_input(mut s: State, name: str, value: str) needs { Zone } {
             }
             s.go("#/$view/${iso(day)}", false)
         }
-        "from" => s.form.first = value.clone()
-        "to" => s.form.last = value.clone()
+        "from" => {
+            s.form.first = value.clone()
+            s.form.chosen = true
+        }
+        "to" => {
+            s.form.last = value.clone()
+            s.form.chosen = true
+        }
         "format" => {
             for format in FILE_FORMATS { if format.id() == value { s.form.format = format } }
+            // JSON is the backup, and one with only a month would be a bad surprise.
+            if !s.form.chosen {
+                let range = s.preset(if s.form.format == .Json { "all" } else { "this-month" })
+                s.form.first = iso(range.first)
+                s.form.last = iso(range.last)
+            }
         }
         "workday" => {
             s.workday = value.clone()
@@ -744,7 +886,38 @@ priv fn State.change_input(mut s: State, name: str, value: str) needs { Zone } {
             settings.language = if value == "de" || value == "en" { value.clone() } else { "" }
             s.store_settings(settings)
         }
-        _ => {}
+        _ => if name.starts_with("vacation-") { s.set_vacation(name[9..], value) }
+    }
+}
+
+/// The years for which the settings show the allowance.
+pub fn State.vacation_years(s: State) -> Vec<i64> {
+    let now = year_number(s.now.today)
+    let years: Vec<i64> = [now, now + 1]
+    for a in s.settings.vacation { if !years.contains(a.year) { years.push(a.year) } }
+    for e in s.entries {
+        if e.value is .Off { kind, days: _ } {
+            let year = year_number(e.day)
+            if kind == .Vacation && !years.contains(year) { years.push(year) }
+        }
+    }
+    years.sort_by { a, b => a.cmp(b) }
+    years
+}
+
+priv fn State.set_vacation(mut s: State, year_text: str, value: str) {
+    for year in s.vacation_years() {
+        if "$year" == year_text {
+            let days = parse_days(value)
+            if days is .None && !value.trim().is_empty() {
+                s.vacation_wrong = .Some((year, value.clone()))
+                return
+            }
+            s.vacation_wrong = .None
+            let settings = s.settings.clone()
+            settings.set_allowance(year, days)
+            s.store_settings(settings)
+        }
     }
 }
 
@@ -802,8 +975,20 @@ pub fn preset_range(preset: str, today: i64) -> Range {
     }
 }
 
+/// Like `preset_range`, and also `all`, from the first to the last entry.
+pub fn State.preset(s: State, preset: str) -> Range {
+    if preset != "all" || s.entries.is_empty() { return preset_range(preset, s.now.today) }
+    let range = Range { first: s.entries[0].day, last: s.entries[0].day }
+    for e in s.entries {
+        range.first = std.num.min(range.first, e.day)
+        range.last = std.num.max(range.last, e.day)
+    }
+    range
+}
+
 priv fn State.apply_preset(mut s: State, preset: str) {
-    let range = preset_range(preset, s.now.today)
+    let range = s.preset(preset)
+    s.form.chosen = true
     s.form.first = iso(range.first)
     s.form.last = iso(range.last)
     s.form.problem = .None
@@ -821,7 +1006,9 @@ priv fn State.export_form(mut s: State) needs { Zone } {
         s.form.problem = .Some(.Date)
         return
     }
-    if last < first || last - first >= MAX_EXPORT_DAYS {
+    // The others list every day, but the raw data only what there is.
+    let is_report = s.form.format == .Excel || s.form.format == .Pdf
+    if last < first || (is_report && last - first >= MAX_EXPORT_DAYS) {
         s.form.problem = .Some(.Range)
         return
     }
@@ -837,19 +1024,25 @@ priv fn State.export_month(mut s: State) needs { Zone } {
 priv fn State.export(mut s: State, range: Range, format: FileFormat) needs { Zone } {
     let t = s.texts()
     let l = s.locale()
-    let period = summarize(s.entries, range, s.settings, s.now)
     let entries = entries_in(s.entries, range)
     s.file = match format {
-        .Excel => match try export_xlsx(period, entries, t) {
-            .Ok(bytes) => bytes
-            .Err(_) => {
-                s.fail_export()
-                return
+        .Excel => {
+            let period = summarize(s.entries, range, s.settings, s.now)
+            match try export_xlsx(period, entries, absence_facts(period, s.entries, s.settings, t, l), t) {
+                .Ok(bytes) => bytes
+                .Err(_) => {
+                    s.fail_export()
+                    return
+                }
             }
         }
-        .Pdf => export_pdf(period, ReportInfo { title: report_title(range, t, l), created: stamp_at(s.now.utc) }, t, l)
+        .Pdf => {
+            let period = summarize(s.entries, range, s.settings, s.now)
+            let info = ReportInfo { title: report_title(range, t, l), created: stamp_at(s.now.utc) }
+            export_pdf(period, absence_facts(period, s.entries, s.settings, t, l), info, t, l)
+        }
         .Csv => export_csv(entries)
-        .Json => export_json(entries, range, s.moment.ms)
+        .Json => export_json(entries, s.settings, range, s.moment.ms, s.build.version)
     }
     let name = "timekeeper_${iso(range.first)}_${iso(range.last)}.${format.id()}"
     s.effects.file = "{\"name\":${json_text(name)},\"type\":${json_text(format.content_type())},\"size\":${s.file.len()}}"
@@ -882,16 +1075,28 @@ priv fn State.finish_file(mut s: State, name: str, ok: bool, cancelled: bool) {
 /// Only shows what would happen; the user confirms it.
 priv fn State.read_import(mut s: State, text: str) {
     if s.route != .Export || s.pending is .Some(_) { return }
-    s.imported = match plan_import(std.bytes.of_str(text), s.entries) {
-        .Some(plan) => .Ready(plan)
-        .None => .Failed(.Import)
+    s.imported = match plan_import(std.bytes.of_str(text), s.entries, s.settings) {
+        .Ok(plan) => .Ready(plan)
+        .Err(problem) => .Failed(problem)
+    }
+}
+
+priv fn State.toggle_import_settings(mut s: State) {
+    match move std.mem.replace(mut s.imported, .Idle) {
+        .Ready(plan) => {
+            plan.take_settings = !plan.take_settings
+            s.imported = .Ready(plan)
+        }
+        .Idle => {}
+        .Done { added, changed, settings } => s.imported = .Done { added, changed, settings }
+        .Failed(problem) => s.imported = .Failed(problem)
     }
 }
 
 priv fn State.confirm_import(mut s: State) {
     match move std.mem.replace(mut s.imported, .Idle) {
         .Ready(plan) => {
-            if !plan.incoming.is_empty() {
+            if !plan.is_empty() {
                 s.store(Pending { change: .Import(plan), text: "", undo: .None, go: "", replace: false })
             }
         }
@@ -904,5 +1109,10 @@ priv fn State.take_over(mut s: State, move plan: ImportPlan) {
     for item in plan.incoming { let _ = replaced.insert(item.entry.id.clone()) }
     s.entries.retain { e => !replaced.contains(e.id) }
     for item in plan.incoming { s.entries.push(item.entry.clone()) }
-    s.imported = .Done { added: plan.added, changed: plan.changed }
+    let takes = plan.take_settings && plan.settings is .Some(_)
+    if takes {
+        s.settings = plan.settings ?? Settings.default()
+        s.workday = format_duration(s.settings.workday)
+    }
+    s.imported = .Done { added: plan.added, changed: plan.changed, settings: takes }
 }

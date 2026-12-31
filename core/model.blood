@@ -1,4 +1,4 @@
-/// What is recorded: timestamps and manually entered hours.
+/// What is recorded: timestamps, manually entered hours, vacation and public holidays.
 namespace timekeeper
 
 /// Longest note, in characters.
@@ -16,11 +16,16 @@ pub fn Stamp.minute(s: Stamp) -> i64 { ((s.local % DAY_MINUTES) + DAY_MINUTES) %
 pub fn Stamp.day(s: Stamp) -> i64 { (s.local - s.minute()) / DAY_MINUTES }
 
 @derive(Copy, Eq, Show)
+pub enum Absence { Vacation, Holiday }
+
+@derive(Copy, Eq, Show)
 pub enum Value {
     /// The timestamps of a day are paired in/out alternately.
     At(Stamp)
     /// Manually entered minutes, positive or negative.
     Amount(i64)
+    /// A day or a part of it, in hundredths, which lowers the target.
+    Off { kind: Absence, days: i64 }
 }
 
 @derive(Eq, Show)
@@ -39,38 +44,46 @@ pub struct Entry {
 
 pub fn Entry.is_stamp(e: Entry) -> bool { e.value is .At(_) }
 
-/// 0 for manually entered hours.
+pub fn Entry.is_absence(e: Entry) -> bool { e.value is .Off { .. } }
+
+/// 0 for everything but a timestamp.
 pub fn Entry.utc(e: Entry) -> i64 {
     match e.value {
         .At(stamp) => stamp.utc()
-        .Amount(_) => 0
+        _ => 0
     }
 }
 
-/// Minutes since midnight; 0 for manually entered hours.
+/// Minutes since midnight; 0 for everything but a timestamp.
 pub fn Entry.minute(e: Entry) -> i64 {
     match e.value {
         .At(stamp) => stamp.minute()
-        .Amount(_) => 0
+        _ => 0
     }
 }
 
-/// 0 for a timestamp.
+/// 0 for everything but manually entered hours.
 pub fn Entry.amount(e: Entry) -> i64 {
     match e.value {
-        .At(_) => 0
         .Amount(minutes) => minutes
+        _ => 0
+    }
+}
+
+priv fn Entry.rank(e: Entry) -> u8 {
+    match e.value {
+        .At(_) => 0
+        .Amount(_) => 1
+        .Off { .. } => 2
     }
 }
 
 /// By day, timestamps first and in the order of time. Equal ones are ordered by their id, so that the
 /// result never depends on the order in which they were stored.
 pub fn compare_entries(a: Entry, b: Entry) -> Ordering {
-    let kind_a: u8 = if a.is_stamp() { 0 } else { 1 }
-    let kind_b: u8 = if b.is_stamp() { 0 } else { 1 }
     let order = a.day.cmp(b.day)
     if order != .Equal { return order }
-    let kinds = kind_a.cmp(kind_b)
+    let kinds = a.rank().cmp(b.rank())
     if kinds != .Equal { return kinds }
     let times = a.utc().cmp(b.utc())
     if times != .Equal { return times }
@@ -83,6 +96,7 @@ pub fn is_valid(e: Entry) -> bool {
     match e.value {
         .At(stamp) => stamp.day() == e.day && stamp.offset > -DAY_MINUTES && stamp.offset < DAY_MINUTES
         .Amount(minutes) => !e.inactive && is_valid_amount(minutes)
+        .Off { kind: _, days } => !e.inactive && days > 0 && days <= FULL_DAY
     }
 }
 
@@ -96,20 +110,40 @@ pub fn char_count(text: str) -> u64 {
     count
 }
 
+/// The days of vacation in a calendar year, in hundredths.
+@derive(Copy, Eq, Show)
+pub struct Allowance { pub year: i64, pub days: i64 }
+
 @derive(Eq, Show)
 pub struct Settings {
     /// Length of a workday in minutes.
     pub workday: i64
     /// From Monday to Sunday.
     pub workdays: Vec<bool>
+    /// In the order of the years, at most one for each.
+    pub vacation: Vec<Allowance>
     /// "de", "en", or empty to follow the browser.
     pub language: str
 }
 
 pub fn Settings.default() -> Settings {
-    Settings { workday: 480, workdays: [true, true, true, true, true, false, false], language: "" }
+    Settings { workday: 480, workdays: [true, true, true, true, true, false, false], vacation: [], language: "" }
 }
 
 pub fn Settings.target(s: Settings, day: i64) -> i64 {
-    if s.workdays[weekday(day)] { s.workday } else { 0 }
+    if s.is_workday(day) { s.workday } else { 0 }
+}
+
+pub fn Settings.is_workday(s: Settings, day: i64) -> bool { s.workdays[weekday(day)] }
+
+pub fn Settings.allowance(s: Settings, year: i64) -> Option<i64> {
+    for a in s.vacation { if a.year == year { return .Some(a.days) } }
+    .None
+}
+
+/// `.None` removes the allowance of the year.
+pub fn Settings.set_allowance(mut s: Settings, year: i64, days: Option<i64>) {
+    s.vacation.retain { a => a.year != year }
+    if days is .Some(count) { s.vacation.push(Allowance { year, days: count }) }
+    s.vacation.sort_by { a, b => a.year.cmp(b.year) }
 }

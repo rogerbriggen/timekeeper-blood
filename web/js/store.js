@@ -53,11 +53,9 @@ export const loadAll = () => transaction('readonly', (tx, result) => {
 export const write = change => transaction('readwrite', (tx, result) => {
     const entries = tx.objectStore('entries');
     const meta = tx.objectStore('meta');
-    if (change.settings) {
-        meta.put(change.settings, 'settings');
-        result(true);
-        return;
-    }
+    // What a newer version has stored next to the known settings stays.
+    const putSettings = settings => meta.get('settings').onsuccess = ({ target: { result: stored } }) =>
+        meta.put({ ...stored, ...settings }, 'settings');
 
     if (change.entries) {
         entries.getAll().onsuccess = ({ target: { result: stored } }) => {
@@ -65,9 +63,17 @@ export const write = change => transaction('readwrite', (tx, result) => {
             const isCurrent = change.entries.every(({ id, expected }) => (times.get(id) ?? 0) === expected);
             result(isCurrent);
             if (isCurrent) {
-                change.entries.forEach(({ entry }) => entries.put(entry));
+                change.entries.forEach(({ id, entry }) => entry ? entries.put(entry) : entries.delete(id));
+                if (change.settings) {
+                    putSettings(change.settings);
+                }
             }
         };
+        return;
+    }
+    if (change.settings) {
+        putSettings(change.settings);
+        result(true);
         return;
     }
 

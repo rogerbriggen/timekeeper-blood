@@ -37,6 +37,10 @@ pub fn hours(day: str, minutes: i64) -> Entry {
     Entry { id: "h-$day-$minutes", day: d(day), value: .Amount(minutes), note: "", inactive: false, modified: 1 }
 }
 
+pub fn absence(day: str, kind: Absence, days: i64) -> Entry {
+    Entry { id: "a-$day-${kind.id()}-$days", day: d(day), value: .Off { kind, days }, note: "", inactive: false, modified: 1 }
+}
+
 priv fn one_day(day: str, entries: Vec<Entry>) -> Day {
     let period = summarize(entries, Range { first: d(day), last: d(day) }, Settings.default(), test_now())
     period.days[0].clone()
@@ -198,4 +202,62 @@ test "without any entry no day is due" {
     let period = summarize([], month_of(d("2026-12-24")), Settings.default(), test_now())
     assert period.days.len() == 31
     assert period.difference() == .None
+}
+
+test "days are written and read" {
+    let cases: Vec<(str, i64)> = [("25", 2500), (" 20.5 ", 2050), ("10,42", 1042), ("0", 0), ("0.05", 5), ("366", 36600)]
+    for (text, days) in cases {
+        assert parse_days(text) == .Some(days)
+    }
+    for bad in ["", "-1", "x", "1.", ".5", "1.234", "366.1", "1.2.3", "9999"] { assert parse_days(bad) == .None }
+    assert format_days(2050) == "20.5"
+    assert format_days(1005) == "10.05"
+    assert format_days(-150) == "-1.5"
+    assert format_days(2500) == "25"
+}
+
+test "an absence lowers the target" {
+    let day = "2026-12-23"
+    let vacation = one_day(day, [hours("2026-12-01", 480), absence(day, .Vacation, FULL_DAY)])
+    assert vacation.target == 0
+    assert vacation.difference() == .Some(0)
+    let half = one_day(day, [absence(day, .Vacation, HALF_DAY), hours(day, 300)])
+    assert half.target == 240
+    assert half.difference() == .Some(60)
+}
+
+test "a holiday goes before vacation, and a free day costs none" {
+    let day = "2026-12-24"
+    assert one_day(day, [absence(day, .Holiday, HALF_DAY), absence(day, .Vacation, FULL_DAY)]).off == Off { vacation: 50, holiday: 50 }
+    assert one_day(day, [absence(day, .Holiday, FULL_DAY), absence(day, .Vacation, FULL_DAY)]).off == Off { vacation: 0, holiday: 100 }
+    assert one_day(day, [absence(day, .Vacation, HALF_DAY), absence(day, .Vacation, FULL_DAY)]).off == Off { vacation: 100, holiday: 0 }
+    assert one_day("2026-12-26", [absence("2026-12-26", .Vacation, FULL_DAY)]).off.vacation == 0
+}
+
+test "holidays which are entered in advance do not start the recording" {
+    let entries: Vec<Entry> = [absence("2026-01-01", .Holiday, FULL_DAY), hours("2026-12-23", 480)]
+    let year = summarize(entries, year_of(d("2026-12-24")), Settings.default(), test_now())
+    assert year.due_target() == 960
+    assert year.off().holiday == 100
+}
+
+test "the balance of a report does not contain later vacation" {
+    let settings = Settings.default()
+    settings.set_allowance(2026, .Some(2500))
+    let entries: Vec<Entry> = [
+        absence("2025-12-31", .Vacation, FULL_DAY), absence("2026-07-01", .Vacation, FULL_DAY),
+        absence("2026-07-02", .Vacation, HALF_DAY), absence("2026-12-24", .Vacation, FULL_DAY),
+    ]
+    assert vacation_until(entries, d("2026-07-31"), settings).balance() == .Some(2350)
+    assert vacation_until(entries, d("2026-12-31"), settings).balance() == .Some(2250)
+    assert vacation_until(entries, d("2025-12-31"), settings).balance() == .None
+
+    let t = Texts.of(.English)
+    let l = Locale.resolve("en", "")
+    let july = month_of(d("2026-07-01"))
+    let facts = absence_facts(summarize(entries, july, settings, test_now()), entries, settings, t, l)
+    assert [f.days for f in facts] == [150, 2500, 150, 2350]
+    assert facts[3].strong
+    let winter = Range { first: d("2025-12-01"), last: d("2026-01-31") }
+    assert absence_facts(summarize(entries, winter, settings, test_now()), entries, settings, t, l).len() == 5
 }

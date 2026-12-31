@@ -30,12 +30,12 @@ priv struct Sheet {
     widths: Vec<u64>
     /// Header and data; they are covered by the autofilter.
     rows: Vec<Vec<Cell>>
-    /// Follows after an empty row, outside the autofilter.
-    footer: Vec<Cell>
+    /// Follow after an empty row, outside the autofilter.
+    footer: Vec<Vec<Cell>>
 }
 
-pub fn export_xlsx(period: Period, entries: Vec<Entry>, t: Texts) -> Vec<u8> fails { zip.Error } {
-    let days = days_sheet(period, t)
+pub fn export_xlsx(period: Period, entries: Vec<Entry>, facts: Vec<Fact>, t: Texts) -> Vec<u8> fails { zip.Error } {
+    let days = days_sheet(period, facts, t)
     let raw = entries_sheet(entries, t)
     let archive = zip.Archive.new()
     archive.put("[Content_Types].xml", content_types(), .Deflated)?
@@ -72,11 +72,14 @@ pub fn state_text(state: DayState, t: Texts) -> str {
     }
 }
 
-priv fn days_sheet(period: Period, t: Texts) -> Sheet {
+priv fn days_cell(days: i64) -> Cell { .Number { style: PLAIN, value: days.to_f64() / 100.0 } }
+
+priv fn days_sheet(period: Period, facts: Vec<Fact>, t: Texts) -> Sheet {
     let rows: Vec<Vec<Cell>> = []
     rows.push(header([
         t.date.clone(), t.xlsx_weekday.clone(), t.xlsx_worked.clone(), t.xlsx_target.clone(), t.xlsx_difference.clone(),
         t.xlsx_difference_text.clone(), t.xlsx_start.clone(), t.xlsx_end.clone(), t.state.clone(),
+        t.vacation_header.clone(), t.holidays_header.clone(),
     ]))
     for d in period.days {
         let serial = (d.day + EXCEL_EPOCH).to_f64()
@@ -97,39 +100,59 @@ priv fn days_sheet(period: Period, t: Texts) -> Sheet {
         row.push(if stamps > 0 { time_cell(d.stamps[0]) } else { .Empty })
         row.push(if stamps > 0 && stamps % 2 == 0 { time_cell(d.stamps[stamps - 1]) } else { .Empty })
         row.push(if d.count() > 0 { text_cell(state_text(d.state, t)) } else { .Empty })
+        row.push(if d.off.vacation > 0 { days_cell(d.off.vacation) } else { .Empty })
+        row.push(if d.off.holiday > 0 { days_cell(d.off.holiday) } else { .Empty })
         rows.push(row)
     }
 
     let last = rows.len()
     let difference = period.difference() ?? 0
-    let footer: Vec<Cell> = [
+    let off = period.off()
+    let total: Vec<Cell> = [
         .Text { style: BOLD, text: t.total.clone() }
         .Empty
         .Sum { formula: "SUM(C2:C$last)", value: hours_of(period.worked()) }
         .Sum { formula: "SUM(D2:D$last)", value: hours_of(period.due_target()) }
         .Sum { formula: "SUM(E2:E$last)", value: hours_of(difference) }
         .Text { style: BOLD, text: format_signed(difference) }
+        .Empty
+        .Empty
+        .Empty
+        .Sum { formula: "SUM(J2:J$last)", value: off.vacation.to_f64() / 100.0 }
+        .Sum { formula: "SUM(K2:K$last)", value: off.holiday.to_f64() / 100.0 }
     ]
-    Sheet { widths: [12, 13, 13, 13, 16, 19, 8, 8, 14], rows, footer }
+    let footer: Vec<Vec<Cell>> = [total]
+    if !facts.is_empty() { footer.push([]) }
+    for f in facts {
+        let style = if f.strong { BOLD } else { PLAIN }
+        // The label covers the empty cells next to it.
+        footer.push([.Text { style, text: f.label.clone() }, .Empty, .Empty, .Number { style, value: f.days.to_f64() / 100.0 }, .Text { style, text: t.days_header.clone() }])
+    }
+    Sheet { widths: [12, 13, 13, 13, 16, 19, 8, 8, 14, 14, 15], rows, footer }
 }
 
 priv fn entries_sheet(entries: Vec<Entry>, t: Texts) -> Sheet {
     let rows: Vec<Vec<Cell>> = []
     rows.push(header([
-        t.date.clone(), t.xlsx_kind.clone(), t.time.clone(), t.xlsx_duration.clone(), t.note.clone(), t.xlsx_id.clone(),
+        t.date.clone(), t.xlsx_kind.clone(), t.time.clone(), t.xlsx_duration.clone(), t.days_header.clone(), t.note.clone(), t.xlsx_id.clone(),
     ]))
     for e in entries {
-        let kind = if !e.is_stamp() { text_cell(t.kind_duration) } else if e.inactive { text_cell(t.kind_inactive) } else { text_cell(t.kind_timestamp) }
+        let kind = match e.value {
+            .At(_) => text_cell(if e.inactive { t.kind_inactive } else { t.kind_timestamp })
+            .Amount(_) => text_cell(t.kind_duration)
+            .Off { kind: absence, days: _ } => text_cell(absence_name(absence, t))
+        }
         rows.push([
             .Number { style: DATE, value: (e.day + EXCEL_EPOCH).to_f64() }
             kind
             if e.is_stamp() { time_cell(e) } else { .Empty }
-            if e.is_stamp() { .Empty } else { hours_cell(e.amount()) }
+            if e.value is .Amount(minutes) { hours_cell(minutes) } else { .Empty }
+            if e.value is .Off { kind: _, days } { days_cell(days) } else { .Empty }
             if e.note.is_empty() { .Empty } else { text_cell(e.note) }
             text_cell(e.id)
         ])
     }
-    Sheet { widths: [12, 20, 8, 14, 50, 38], rows, footer: [] }
+    Sheet { widths: [12, 20, 8, 14, 8, 50, 38], rows, footer: [] }
 }
 
 /// Only characters which XML 1.0 allows. Line breaks stay, but a carriage return has to be escaped,
@@ -212,7 +235,10 @@ priv fn sheet_xml(sheet: Sheet) -> str {
         push_row(mut out, number, row)
         number += 1
     }
-    if !sheet.footer.is_empty() { push_row(mut out, number + 1, sheet.footer) }
+    for row in sheet.footer {
+        number += 1
+        push_row(mut out, number, row)
+    }
     let last = column(sheet.widths.len() - 1)
     out.push("</sheetData><autoFilter ref=\"A1:$last${sheet.rows.len()}\"/></worksheet>")
     out

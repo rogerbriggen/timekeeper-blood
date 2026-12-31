@@ -8,12 +8,14 @@ visit the app also works offline and can be installed.
 
 - Stamp in and out, add or edit timestamps and hours, with undo
 - Day, week and month with target and difference
-- Export as Excel, PDF, CSV and JSON, and import of a JSON export, also one of the original timekeeper
+- Vacation and public holidays, as whole or half days, with a vacation allowance per year and its balance
+- Reports as Excel and PDF, raw data as CSV
+- Backup of everything as JSON, which can be imported again, also from the original timekeeper
 - German and English, light and dark
 - Links which add a timestamp
 
-> **The entries exist only in this browser.** Clearing its data deletes them. Export them regularly as JSON, which can be
-> imported again. An export contains only the chosen period.
+> **The entries exist only in this browser.** Clearing its data deletes them. Export them regularly as JSON with the
+> period "Everything", which can be imported again.
 
 ## Run
 
@@ -34,6 +36,43 @@ A fork needs *Settings > Pages > Source: GitHub Actions* once, otherwise its pub
 | `#/add?inactive=true` | an inactive timestamp, which counts only after it was activated |
 
 Links add at most 2 timestamps within 15 minutes without asking, because the app cannot tell a foreign link from one of yours.
+
+## Vacation and public holidays
+
+Both lower the target of a day. Vacation counts only on workdays, and a public holiday goes before vacation. The balance of a report is that at the
+end of its period. What is left at the end of a year does not move to the next one by itself.
+
+## JSON file
+
+```json
+{
+  "formatVersion": 1,
+  "createdBy": "timekeeper-blood 0.3.0",
+  "exportedAt": "2026-12-24T13:30:00.000+00:00",
+  "from": "2026-01-01",
+  "to": "2026-12-31",
+  "settings": {
+    "work": { "workdayMinutes": 480, "workdays": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"] },
+    "vacation": [{ "year": 2026, "days": 25 }],
+    "language": ""
+  },
+  "entries": [
+    { "id": "…", "kind": "Vacation", "date": "2026-07-01", "days": 0.5, "note": null, "modifiedAt": "2026-06-01T08:00:00.000+00:00" }
+  ]
+}
+```
+
+The kinds are `Timestamp` (with `timestamp` and `isInactive`), `Duration` (with `durationMinutes`), `Vacation` and `Holiday` (with `days`).
+`from` and `to` limit the entries, but the settings are always complete. So that the format can grow:
+
+- New fields, settings and kinds of entries do not change `formatVersion`. The import ignores fields which it does not know, and it leaves out and
+  counts entries of an unknown kind.
+- What is missing in a file changes nothing, so files of older versions can still be imported. A new field needs a default for them.
+- Names and meanings which exist never change.
+- `formatVersion` is only raised if an older app would misunderstand a file. It then refuses the file and asks for an update.
+
+A new setting belongs into `settings_json` and `read_settings` in `core/export.blood`. The storage and the JSON file use both, so it is in the backup
+as well.
 
 ## Build
 

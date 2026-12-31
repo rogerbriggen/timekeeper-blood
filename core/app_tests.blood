@@ -57,7 +57,7 @@ test "an entry is the same after it was stored and read" {
         entry.note = "a \"b\"\n\u{1f600}"
         entry.inactive = true
         entry.modified = NOW_MS + 45
-        for e in [entry, hours("2026-12-24", -90)] {
+        for e in [entry, hours("2026-12-24", -90), absence("2026-12-25", .Holiday, FULL_DAY), absence("2026-12-28", .Vacation, HALF_DAY)] {
             let text = std.bytes.of_str(entry_json(e))
             assert read_entry(std.json.Cursor.new(text)) == .Some(e.clone())
         }
@@ -65,13 +65,25 @@ test "an entry is the same after it was stored and read" {
 }
 
 test "settings are the same after they were stored and read, and defaults replace what is damaged" {
-    let settings = Settings { workday: 504, workdays: [true, false, true, true, false, false, true], language: "de" }
+    let settings = Settings { workday: 504, workdays: [true, false, true, true, false, false, true], vacation: [Allowance { year: 2026, days: 2050 }, Allowance { year: 2027, days: 2500 }], language: "de" }
     let text = std.bytes.of_str(settings_json(settings))
-    assert read_settings(std.json.Cursor.new(text)) == settings
+    assert read_settings(std.json.Cursor.new(text), Settings.default()) == settings
     for bad in ["{}", "[]", "{\"work\":{\"workdayMinutes\":0},\"language\":\"fr\"}", "{\"work\":7}"] {
         let bytes = std.bytes.of_str(bad)
-        assert read_settings(std.json.Cursor.new(bytes)) == Settings.default()
+        assert read_settings(std.json.Cursor.new(bytes), Settings.default()) == Settings.default()
+        assert read_settings(std.json.Cursor.new(bytes), settings) == settings
     }
+}
+
+test "what a file with settings does not have stays, and what is unknown does not matter" {
+    let base = Settings.default()
+    base.set_allowance(2025, .Some(2000))
+    base.set_allowance(2026, .Some(1))
+    let text = std.bytes.of_str("{\"new\":[1],\"work\":{\"workdays\":7,\"workdayMinutes\":504},\"vacation\":[7,{\"year\":2026,\"days\":25.5,\"x\":{}},{\"year\":2027,\"days\":-1}]}")
+    let found = read_settings(std.json.Cursor.new(text), base)
+    assert found.workday == 504
+    assert found.workdays == base.workdays
+    assert found.vacation == [Allowance { year: 2025, days: 2000 }, Allowance { year: 2026, days: 2550 }]
 }
 
 test "a note which a spreadsheet could run is neutralized in CSV" {

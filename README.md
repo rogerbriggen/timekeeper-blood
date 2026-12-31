@@ -92,7 +92,7 @@ node serve.mjs                            # http://localhost:8080/
 
 `node build.mjs --wasm <file>` takes a module which was compiled elsewhere.
 
-The about page (*Settings > About Timekeeper*) shows the version from `core/package.blood`, the build date and the Git commit.
+The about page shows the version from `core/package.blood`, the build date and the Git commit.
 
 ## Structure
 
@@ -102,6 +102,7 @@ The about page (*Settings > About Timekeeper*) shows the version from `core/pack
 | `wasm/` | The functions which the module exports, and the time zone which it imports |
 | `web/` | The shell in plain JavaScript: storage, updating the page, saving files, service worker |
 | `tests/` | Tests of the compiled module with Node.js |
+| `video/` | The video on the about page, its source and what it needs. The app loads it only when it is played |
 
 The browser sends every event as JSON to the module and gets back the page as HTML and what else to do. A change is stored first and shown
 only then. Blood has no time zone data in WebAssembly, so the module asks the browser for the offset.

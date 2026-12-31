@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 216">
+  <title>Blood</title>
+  <style>
+    .drip { animation: ooze 7s ease-in-out infinite alternate; }
+    .drop { opacity: 0; animation: fall 7s cubic-bezier(0.6, 0, 0.9, 0.5) infinite; }
+    @keyframes ooze { from { transform: translateY(-16px); } }
+    @keyframes fall {
+      0%, 55% { opacity: 0; transform: none; }
+      60% { opacity: 1; transform: none; }
+      74% { opacity: 1; }
+      80%, 100% { opacity: 0; transform: translateY(60px); }
+    }
+    @media (prefers-reduced-motion: reduce) { .drip, .drop { animation: none; } }
+  </style>
+  <defs>
+    <linearGradient id="blood" gradientUnits="userSpaceOnUse" x1="0" y1="10" x2="0" y2="180">
+      <stop offset="0" stop-color="#ef2b3f"/>
+      <stop offset="0.5" stop-color="#c30d24"/>
+      <stop offset="1" stop-color="#8e0618"/>
+    </linearGradient>
+    <clipPath id="below"><path d="M0 104H390V216H0Z"/></clipPath>
+  </defs>
+  <g fill="url(#blood)" clip-path="url(#below)">
+    <path class="drip" style="animation-delay: 0s" d="M24 106C28.8 112 32.3 116 32.3 130.5L32.3 141.6C32.3 145.8 30 147 30 150A6 6 0 0 0 42 150C42 147 39.7 145.8 39.7 141.6L39.7 130.5C39.7 116 43.2 112 48 106Z"/>
+    <path class="drip" style="animation-delay: -1.7s" d="M56 106C62 112 64.9 116 64.9 120.4L64.9 120C64.9 123.5 63 124.5 63 127A5 5 0 0 0 73 127C73 124.5 71.1 123.5 71.1 120L71.1 120.4C71.1 116 74 112 80 106Z"/>
+    <path class="drip" style="animation-delay: -3.4s" d="M106 106C109.6 112 113.7 116 113.7 138L113.7 157.2C113.7 162.1 111 163.5 111 167A7 7 0 0 0 125 167C125 163.5 122.3 162.1 122.3 157.2L122.3 138C122.3 116 126.4 112 130 106Z"/>
+    <path class="drip" style="animation-delay: -5.1s" d="M148 106C154 112 156.9 116 156.9 122.9L156.9 126C156.9 129.5 155 130.5 155 133A5 5 0 0 0 165 133C165 130.5 163.1 129.5 163.1 126L163.1 122.9C163.1 116 166 112 172 106Z"/>
+    <path class="drip" style="animation-delay: -6.8s" d="M174 106C178.8 112 182.3 116 182.3 131.3L182.3 143.6C182.3 147.8 180 149 180 152A6 6 0 0 0 192 152C192 149 189.7 147.8 189.7 143.6L189.7 131.3C189.7 116 193.2 112 198 106Z"/>
+    <path class="drip" style="animation-delay: -8.5s" d="M226 106C232 112 234.9 116 234.9 121.2L234.9 122C234.9 125.5 233 126.5 233 129A5 5 0 0 0 243 129C243 126.5 241.1 125.5 241.1 122L241.1 121.2C241.1 116 244 112 250 106Z"/>
+    <path class="drip" style="animation-delay: -10.2s" d="M246 106C249.6 112 253.7 116 253.7 136.4L253.7 153.2C253.7 158.1 251 159.5 251 163A7 7 0 0 0 265 163C265 159.5 262.3 158.1 262.3 153.2L262.3 136.4C262.3 116 266.4 112 270 106Z"/>
+    <path class="drip" style="animation-delay: -11.9s" d="M306 106C312 112 314.9 116 314.9 124.6L314.9 130C314.9 133.5 313 134.5 313 137A5 5 0 0 0 323 137C323 134.5 321.1 133.5 321.1 130L321.1 124.6C321.1 116 324 112 330 106Z"/>
+    <path class="drip" style="animation-delay: -13.6s" d="M343 106C347.2 112 351 116 351 133L351 146.4C351 150.9 348.5 152.3 348.5 155.5A6.5 6.5 0 0 0 361.5 155.5C361.5 152.3 359 150.9 359 146.4L359 133C359 116 362.8 112 367 106Z"/>
+  </g>
+  <path fill="none" stroke="url(#blood)" stroke-width="25" stroke-linecap="round" stroke-linejoin="round" d="M34 26V104H68A20 20 0 0 0 68 64H34M34 26H62A19 19 0 0 1 62 64M118 22V104M197 79A25 25 0 1 1 147 79A25 25 0 1 1 197 79M276 79A25 25 0 1 1 226 79A25 25 0 1 1 276 79M355 22V104M355 79A25 25 0 1 1 305 79A25 25 0 1 1 355 79"/>
+  <g fill="#b00a1f">
+    <path class="drop" style="animation-delay: 0s" d="M36 143.5C37.7 147.4 40.8 150.2 40.8 153.6A4.8 4.8 0 0 1 31.2 153.6C31.2 150.2 34.3 147.4 36 143.5Z"/>
+    <path class="drop" style="animation-delay: 2.1s" d="M118 159.4C120 163.9 123.6 167.3 123.6 171.2A5.6 5.6 0 0 1 112.4 171.2C112.4 167.3 116 163.9 118 159.4Z"/>
+    <path class="drop" style="animation-delay: 3.4s" d="M186 145.5C187.7 149.4 190.8 152.2 190.8 155.6A4.8 4.8 0 0 1 181.2 155.6C181.2 152.2 184.3 149.4 186 145.5Z"/>
+    <path class="drop" style="animation-delay: 1.2s" d="M258 155.4C260 159.9 263.6 163.3 263.6 167.2A5.6 5.6 0 0 1 252.4 167.2C252.4 163.3 256 159.9 258 155.4Z"/>
+    <path class="drop" style="animation-delay: 2.8s" d="M355 148.5C356.8 152.6 360.2 155.8 360.2 159.4A5.2 5.2 0 0 1 349.8 159.4C349.8 155.8 353.2 152.6 355 148.5Z"/>
+  </g>
+  <path fill="none" stroke="#fff" stroke-opacity="0.55" stroke-width="4" stroke-linecap="round" d="M29 30V74M52 21.5H62M113 26V72M151 70A22 22 0 0 1 163 58.5M230 70A22 22 0 0 1 242 58.5M309 70A22 22 0 0 1 321 58.5M350 26V50"/>
+  <g fill="#fff" fill-opacity="0.5">
+    <ellipse class="drip" style="animation-delay: 0s" cx="33.9" cy="148.5" rx="1.5" ry="3"/>
+    <ellipse class="drip" style="animation-delay: -3.4s" cx="115.5" cy="165.3" rx="1.5" ry="3"/>
+    <ellipse class="drip" style="animation-delay: -6.8s" cx="183.9" cy="150.5" rx="1.5" ry="3"/>
+    <ellipse class="drip" style="animation-delay: -10.2s" cx="255.6" cy="161.3" rx="1.5" ry="3"/>
+    <ellipse class="drip" style="animation-delay: -13.6s" cx="352.7" cy="153.9" rx="1.5" ry="3"/>
+  </g>
+</svg>

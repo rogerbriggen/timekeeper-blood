@@ -16,6 +16,9 @@ process.chdir(import.meta.dirname);
 rmSync('dist', { recursive: true, force: true });
 mkdirSync('dist');
 cpSync('web', 'dist', { recursive: true });
+for (const name of ['poster.jpg', 'timekeeper-blood.mp4']) {
+    cpSync(`video/${name}`, `dist/video/${name}`);
+}
 if (compiled) {
     cpSync(compiled, 'dist/timekeeper.wasm');
 } else {
@@ -40,8 +43,9 @@ const build = {
 };
 writeFileSync('dist/js/build.js', `export const build = ${JSON.stringify(build)};\n`);
 
+// The service worker stores all of these when the app is installed. The video would be most of the download.
 const files = readdirSync('dist', { recursive: true, withFileTypes: true })
-    .filter(entry => entry.isFile() && entry.name !== 'service-worker.js')
+    .filter(entry => entry.isFile() && entry.name !== 'service-worker.js' && !entry.name.endsWith('.mp4'))
     .map(entry => relative('dist', join(entry.parentPath, entry.name)).split(sep).join('/'))
     .sort()
     .map(path => [path, `sha256-${createHash('sha256').update(readFileSync(join('dist', path))).digest('base64')}`]);

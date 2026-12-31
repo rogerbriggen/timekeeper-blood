@@ -76,7 +76,8 @@ priv fn shell(s: State, k: Look, body: str) -> str {
     let out = "<div class='shell'><nav class='tabs' aria-label='${esc(k.t.main_navigation)}'>"
     out.push(tab("#/", "\u{25f7}", k.t.nav_time, time))
     out.push(tab("#/export", "\u{21e9}", k.t.nav_export, s.route == .Export))
-    out.push(tab("#/settings", "\u{2699}", k.t.nav_settings, s.route == .Settings || s.route == .About))
+    out.push(tab("#/settings", "\u{2699}", k.t.nav_settings, s.route == .Settings))
+    out.push(tab("#/about", "\u{24d8}", k.t.nav_about, s.route == .About))
     out.push("</nav><main>")
     if s.update_available {
         out.push("<div class='banner' role='status'><span>${esc(k.t.update_available)}</span>")
@@ -615,7 +616,6 @@ priv fn settings_page(s: State, k: Look) -> str {
     out.push("<p class='hint link-limit'>${esc(link_limit(t))}</p><p>${esc(t.inactive_link_text)}</p>")
     out.push("<p><code class='inactive-link'>$link?inactive=true</code></p><p class='hint'>${esc(t.ios_storage_hint)}</p></section>")
     out.push("<p class='hint'>${esc(t.local_data)}</p>")
-    out.push("<p><a class='button about-link' href='#/about'>${esc(t.about)}</a></p>")
     out
 }
 
@@ -626,6 +626,8 @@ priv fn about_page(s: State, k: Look) -> str {
     let b = s.build
     let out = "<h1 tabindex='-1'>${esc(t.about)}</h1><section class='card about'>"
     out.push("<img class='logo' src='favicon.svg' width='128' height='128' alt=''><p class='app-name'>Timekeeper</p><p>${esc(t.about_text)}</p>")
+    out.push("<a class='made-with' href='https://github.com/anomalyco/blood' target='_blank' rel='noopener'><span>${esc(t.about_made_with)}</span>")
+    out.push(" <img src='blood.svg' width='390' height='216' alt='Blood'></a>")
     let known = !b.version.is_empty()
     let unknown = esc(t.about_unknown)
     out.push("<dl class='facts'><div><dt>${esc(t.about_version)}</dt><dd class='version'>${if known { esc(b.version) } else { unknown.clone() }}</dd></div>")
@@ -640,6 +642,8 @@ priv fn about_page(s: State, k: Look) -> str {
     }
     out.push("</dd></div></dl><p>Copyright \u{a9} 2026 Roger Briggen<br>")
     out.push("<a href='$REPOSITORY/blob/main/LICENSE' target='_blank' rel='noopener'>${esc(t.about_license)}</a></p></section>")
-    out.push("<p><a class='button' href='#/settings'>${esc(t.nav_settings)}</a></p>")
+    out.push("<section class='card'><h2>${esc(t.about_video)}</h2><video class='film' src='video/timekeeper-blood.mp4' poster='video/poster.jpg'")
+    out.push(" width='1280' height='720' preload='none' controls playsinline aria-label='${esc(t.about_video)}'></video>")
+    out.push("<p class='hint'>${esc(t.about_video_hint)}</p></section>")
     out
 }

@@ -11,9 +11,12 @@ pub struct Texts {
     pub about_changed: str
     pub about_commit: str
     pub about_license: str
+    pub about_made_with: str
     pub about_text: str
     pub about_unknown: str
     pub about_version: str
+    pub about_video: str
+    pub about_video_hint: str
     pub absence_hint: str
     pub absence_saved: str
     pub activate: str
@@ -109,6 +112,7 @@ pub struct Texts {
     pub many_days: str
     pub month_as_pdf: str
     pub month_total: str
+    pub nav_about: str
     pub nav_export: str
     pub nav_settings: str
     pub nav_time: str
@@ -246,9 +250,12 @@ priv fn english() -> Texts {
         about_changed: "with local changes"
         about_commit: "Git hash"
         about_license: "MIT License"
-        about_text: "Time tracking, written in Blood"
+        about_made_with: "Made with"
+        about_text: "Time tracking, right in the browser"
         about_unknown: "unknown"
         about_version: "Version"
+        about_video: "Video (in German)"
+        about_video_hint: "The video is only loaded when you play it, and needs an internet connection."
         absence_hint: "Vacation is only entered on workdays which are not a public holiday. The target of these days becomes smaller."
         absence_saved: "{0}: {1} entered."
         activate: "Activate"
@@ -344,6 +351,7 @@ priv fn english() -> Texts {
         many_days: "{0} days"
         month_as_pdf: "Month as PDF"
         month_total: "Month total"
+        nav_about: "About"
         nav_export: "Export"
         nav_settings: "Settings"
         nav_time: "Time"
@@ -451,9 +459,12 @@ priv fn german() -> Texts {
         about_changed: "mit lokalen Änderungen"
         about_commit: "Git-Hash"
         about_license: "MIT-Lizenz"
-        about_text: "Zeiterfassung, geschrieben in Blood"
+        about_made_with: "Erstellt mit"
+        about_text: "Zeiterfassung, direkt im Browser"
         about_unknown: "unbekannt"
         about_version: "Version"
+        about_video: "Video"
+        about_video_hint: "Das Video wird erst beim Abspielen geladen und braucht eine Internetverbindung."
         absence_hint: "Ferien werden nur an Arbeitstagen eingetragen, die kein Feiertag sind. Das Soll dieser Tage sinkt entsprechend."
         absence_saved: "{0}: {1} eingetragen."
         activate: "Aktivieren"
@@ -549,6 +560,7 @@ priv fn german() -> Texts {
         many_days: "{0} Tage"
         month_as_pdf: "Monat als PDF"
         month_total: "Monatstotal"
+        nav_about: "About"
         nav_export: "Export"
         nav_settings: "Einstellungen"
         nav_time: "Zeit"

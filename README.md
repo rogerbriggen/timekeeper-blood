@@ -8,11 +8,12 @@ visit the app also works offline and can be installed.
 
 - Stamp in and out, add or edit timestamps and hours, with undo
 - Day, week and month with target and difference
-- Export as Excel, PDF, CSV and JSON
+- Export as Excel, PDF, CSV and JSON, and import of a JSON export, also one of the original timekeeper
 - German and English, light and dark
 - Links which add a timestamp
 
-> **The entries exist only in this browser.** Clearing its data deletes them, and there is no import yet. Export regularly if you need them.
+> **The entries exist only in this browser.** Clearing its data deletes them. Export them regularly as JSON, which can be
+> imported again. An export contains only the chosen period.
 
 ## Run
 
@@ -46,6 +47,8 @@ node serve.mjs                            # http://localhost:8080/
 ```
 
 `node build.mjs --wasm <file>` takes a module which was compiled elsewhere.
+
+The about page (*Settings > About Timekeeper*) shows the version from `core/package.blood`, the build date and the Git commit.
 
 ## Structure
 

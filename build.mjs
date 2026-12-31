@@ -24,6 +24,22 @@ if (compiled) {
     ], { stdio: 'inherit' });
 }
 
+// The about page shows this. Without Git, for example in a source archive, the commit stays unknown.
+const git = (...args) => {
+    try {
+        return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    } catch {
+        return '';
+    }
+};
+const build = {
+    version: /version: "([^"]+)"/.exec(readFileSync('core/package.blood', 'utf8'))[1],
+    commit: git('rev-parse', 'HEAD'),
+    isChanged: git('status', '--porcelain') !== '',
+    time: Date.now(),
+};
+writeFileSync('dist/js/build.js', `export const build = ${JSON.stringify(build)};\n`);
+
 const files = readdirSync('dist', { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile() && entry.name !== 'service-worker.js')
     .map(entry => relative('dist', join(entry.parentPath, entry.name)).split(sep).join('/'))
@@ -36,4 +52,4 @@ writeFileSync('dist/service-worker.js', template
     .replace('__VERSION__', () => version)
     .replace('__FILES__', () => JSON.stringify(files, null, 4)));
 
-console.log(`dist/: ${files.length + 1} files, version ${version}`);
+console.log(`dist/: ${files.length + 1} files, version ${build.version}, commit ${build.commit.slice(0, 7) || 'unknown'}${build.isChanged ? ' with changes' : ''}`);

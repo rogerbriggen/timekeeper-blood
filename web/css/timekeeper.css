@@ -260,6 +260,14 @@ code { overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 ol { padding-left: 1.25rem; }
 li code { display: block; }
 
+.about { text-align: center; }
+.logo { display: block; margin: 0.75rem auto; }
+.app-name { margin: 0; font-size: 1.35rem; font-weight: 600; }
+.facts { display: inline-block; margin: 0.5rem 0; text-align: left; }
+.facts > div { display: flex; gap: 1rem; padding: 0.2rem 0; }
+.facts dt { flex: 0 0 7rem; color: var(--muted); }
+.facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+
 .request-note { white-space: pre-line; overflow-wrap: anywhere; }
 
 .dialog {

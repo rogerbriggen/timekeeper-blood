@@ -6,15 +6,22 @@ namespace timekeeper
 pub enum Language { German, English }
 
 pub struct Texts {
+    pub about: str
+    pub about_built: str
+    pub about_changed: str
+    pub about_commit: str
+    pub about_license: str
+    pub about_text: str
+    pub about_unknown: str
+    pub about_version: str
     pub activate: str
     pub activate_at: str
-    pub activated: str
     pub activate_hint: str
     pub activate_timestamp: str
+    pub activated: str
     pub add_confirm: str
     pub add_date_without_time: str
     pub add_hours: str
-    pub adding: str
     pub add_invalid_date: str
     pub add_invalid_inactive: str
     pub add_invalid_time: str
@@ -24,6 +31,7 @@ pub struct Texts {
     pub add_note_too_long: str
     pub add_timestamp: str
     pub add_unreadable: str
+    pub adding: str
     pub cancel: str
     pub close: str
     pub copied: str
@@ -47,6 +55,7 @@ pub struct Texts {
     pub error_duration: str
     pub error_export: str
     pub error_gone: str
+    pub error_import: str
     pub error_range: str
     pub error_save: str
     pub error_time: str
@@ -55,10 +64,16 @@ pub struct Texts {
     pub export_button: str
     pub exported: str
     pub file_format: str
-    pub range_first: str
     pub go_to_today: str
     pub hours: str
-    pub stamp_in: str
+    pub import_bad: str
+    pub import_button: str
+    pub import_choose: str
+    pub import_done: str
+    pub import_hint: str
+    pub import_nothing: str
+    pub import_plan: str
+    pub import_title: str
     pub inactive: str
     pub inactive_count: str
     pub inactive_hint: str
@@ -80,14 +95,14 @@ pub struct Texts {
     pub nav_settings: str
     pub nav_time: str
     pub next_day: str
-    pub next_month: str
-    pub next_week: str
     pub next_in: str
+    pub next_month: str
     pub next_out: str
+    pub next_week: str
     pub no_difference: str
     pub no_entries: str
-    pub note: str
     pub not_found: str
+    pub note: str
     pub nothing_added: str
     pub out: str
     pub pdf_created: str
@@ -97,13 +112,15 @@ pub struct Texts {
     pub pdf_title: str
     pub pdf_title_range: str
     pub preset_last_month: str
-    pub presets: str
     pub preset_this_month: str
     pub preset_this_week: str
     pub preset_this_year: str
+    pub presets: str
     pub previous_day: str
     pub previous_month: str
     pub previous_week: str
+    pub range_first: str
+    pub range_last: str
     pub reload: str
     pub running_since: str
     pub save: str
@@ -111,12 +128,13 @@ pub struct Texts {
     pub saved_on_day: str
     pub sign_add: str
     pub sign_subtract: str
+    pub stamp_in: str
+    pub stamp_now: str
     pub stamped: str
     pub stamped_inactive: str
     pub stamped_inactive_on_day: str
     pub stamped_on_day: str
     pub stamped_today: str
-    pub stamp_now: str
     pub stamps_to_today: str
     pub state: str
     pub state_complete: str
@@ -127,22 +145,21 @@ pub struct Texts {
     pub summary: str
     pub target: str
     pub time: str
-    pub range_last: str
     pub today: str
     pub total: str
     pub undo: str
     pub update_available: str
-    pub view_title: str
     pub view_day: str
     pub view_month: str
+    pub view_title: str
     pub view_week: str
     pub week_number: str
     pub week_title: str
     pub week_total: str
+    pub work_time: str
     pub workday_length: str
     pub workdays: str
     pub worked: str
-    pub work_time: str
     pub xlsx_days_sheet: str
     pub xlsx_difference: str
     pub xlsx_difference_text: str
@@ -190,15 +207,22 @@ pub fn fill(text: str, values: [str]) -> str {
 
 priv fn english() -> Texts {
     Texts {
+        about: "About Timekeeper"
+        about_built: "Build date"
+        about_changed: "with local changes"
+        about_commit: "Git hash"
+        about_license: "MIT License"
+        about_text: "Time tracking, written in Blood"
+        about_unknown: "unknown"
+        about_version: "Version"
         activate: "Activate"
         activate_at: "Activate timestamp {0}"
-        activated: "Timestamp {0} activated."
         activate_hint: "This timestamp does not count yet. Saving activates it with the time entered here."
         activate_timestamp: "Activate timestamp"
+        activated: "Timestamp {0} activated."
         add_confirm: "A link wants to add this timestamp. Do you want to add it?"
         add_date_without_time: "A date needs a time as well."
         add_hours: "Add hours"
-        adding: "Adding timestamp …"
         add_invalid_date: "The date in the link is invalid. Expected: yyyy-MM-dd."
         add_invalid_inactive: "The value of inactive in the link is invalid. Expected: true or false."
         add_invalid_time: "The time in the link is invalid. Expected: HH:mm."
@@ -208,6 +232,7 @@ priv fn english() -> Texts {
         add_note_too_long: "The note in the link is too long."
         add_timestamp: "Add timestamp"
         add_unreadable: "The link cannot be read."
+        adding: "Adding timestamp …"
         cancel: "Cancel"
         close: "Close"
         copied: "Link copied."
@@ -231,6 +256,7 @@ priv fn english() -> Texts {
         error_duration: "Please enter a duration between 0:01 and 24:00, for example 1:30 or 1.5."
         error_export: "The export failed."
         error_gone: "This entry no longer exists."
+        error_import: "This file is not a JSON export of Timekeeper."
         error_range: "The end date must not be before the start date, and the range must not exceed 10 years."
         error_save: "Saving failed. Please try again."
         error_time: "Please enter a valid time."
@@ -239,10 +265,16 @@ priv fn english() -> Texts {
         export_button: "Export"
         exported: "Created {0}."
         file_format: "Format"
-        range_first: "From"
         go_to_today: "Go to today"
         hours: "Hours"
-        stamp_in: "In"
+        import_bad: "Damaged entries, which are left out: {0}"
+        import_button: "Import"
+        import_choose: "Choose JSON file"
+        import_done: "Imported: {0} new, {1} changed."
+        import_hint: "Takes a JSON export of this app or of the original Timekeeper. Entries which are only here stay, and of two versions the newer one wins. Entries which you have deleted come back if they are in the file."
+        import_nothing: "There is nothing to import."
+        import_plan: "New: {0}, changed: {1}, unchanged: {2}"
+        import_title: "Import"
         inactive: "Inactive"
         inactive_count: "{0} inactive"
         inactive_hint: "Inactive timestamps do not count until you activate them."
@@ -256,7 +288,7 @@ priv fn english() -> Texts {
         language: "Language"
         language_auto: "Automatic"
         links: "Links"
-        local_data: "All entries are stored only on this device. Export them regularly if you need a backup."
+        local_data: "All entries are stored only on this device. Export them regularly if you need a backup. A JSON file can be imported again."
         main_navigation: "Main navigation"
         month_as_pdf: "Month as PDF"
         month_total: "Month total"
@@ -264,14 +296,14 @@ priv fn english() -> Texts {
         nav_settings: "Settings"
         nav_time: "Time"
         next_day: "Next day"
-        next_month: "Next month"
-        next_week: "Next week"
         next_in: "next: In"
+        next_month: "Next month"
         next_out: "next: Out"
+        next_week: "Next week"
         no_difference: "no difference yet"
         no_entries: "No entries."
-        note: "Note"
         not_found: "Page not found"
+        note: "Note"
         nothing_added: "Nothing was added."
         out: "Out"
         pdf_created: "Created on {0}"
@@ -281,13 +313,15 @@ priv fn english() -> Texts {
         pdf_title: "Working time {0}"
         pdf_title_range: "Working time {0} – {1}"
         preset_last_month: "Last month"
-        presets: "Quick selection"
         preset_this_month: "This month"
         preset_this_week: "This week"
         preset_this_year: "This year"
+        presets: "Quick selection"
         previous_day: "Previous day"
         previous_month: "Previous month"
         previous_week: "Previous week"
+        range_first: "From"
+        range_last: "To"
         reload: "Reload"
         running_since: "Running: {0}"
         save: "Save"
@@ -295,12 +329,13 @@ priv fn english() -> Texts {
         saved_on_day: "Saved on {0}."
         sign_add: "Add"
         sign_subtract: "Subtract"
+        stamp_in: "In"
+        stamp_now: "Stamp now"
         stamped: "Timestamp {0} added."
         stamped_inactive: "Inactive timestamp {0} added."
         stamped_inactive_on_day: "Inactive timestamp added: {0} {1}."
         stamped_on_day: "Timestamp added: {0} {1}."
         stamped_today: "Timestamp {0} added to today."
-        stamp_now: "Stamp now"
         stamps_to_today: "You are viewing another day. The button adds to today ({0})."
         state: "State"
         state_complete: "Complete"
@@ -311,22 +346,21 @@ priv fn english() -> Texts {
         summary: "Summary"
         target: "Target"
         time: "Time"
-        range_last: "To"
         today: "Today"
         total: "Total"
         undo: "Undo"
         update_available: "Update available"
-        view_title: "View"
         view_day: "Day"
         view_month: "Month"
+        view_title: "View"
         view_week: "Week"
         week_number: "Week {0}"
         week_title: "Week {0}: {1} – {2}"
         week_total: "Week total"
+        work_time: "Working time"
         workday_length: "Length of a workday (h:mm)"
         workdays: "Workdays"
         worked: "Worked"
-        work_time: "Working time"
         xlsx_days_sheet: "Days"
         xlsx_difference: "Difference (h)"
         xlsx_difference_text: "Difference (h:mm)"
@@ -344,15 +378,22 @@ priv fn english() -> Texts {
 
 priv fn german() -> Texts {
     Texts {
+        about: "Über Timekeeper"
+        about_built: "Build-Datum"
+        about_changed: "mit lokalen Änderungen"
+        about_commit: "Git-Hash"
+        about_license: "MIT-Lizenz"
+        about_text: "Zeiterfassung, geschrieben in Blood"
+        about_unknown: "unbekannt"
+        about_version: "Version"
         activate: "Aktivieren"
         activate_at: "Aktivieren: Zeitstempel {0}"
-        activated: "Zeitstempel {0} aktiviert."
         activate_hint: "Dieser Zeitstempel zählt noch nicht. Beim Speichern wird er mit der hier eingetragenen Zeit aktiviert."
         activate_timestamp: "Zeitstempel aktivieren"
+        activated: "Zeitstempel {0} aktiviert."
         add_confirm: "Ein Link möchte diesen Zeitstempel erfassen. Möchtest du ihn hinzufügen?"
         add_date_without_time: "Zu einem Datum gehört auch eine Zeit."
         add_hours: "Stunden erfassen"
-        adding: "Zeitstempel wird erfasst …"
         add_invalid_date: "Das Datum im Link ist ungültig. Erwartet: yyyy-MM-dd."
         add_invalid_inactive: "Der Wert von inactive im Link ist ungültig. Erwartet: true oder false."
         add_invalid_time: "Die Zeit im Link ist ungültig. Erwartet: HH:mm."
@@ -362,6 +403,7 @@ priv fn german() -> Texts {
         add_note_too_long: "Die Notiz im Link ist zu lang."
         add_timestamp: "Zeitstempel erfassen"
         add_unreadable: "Der Link kann nicht gelesen werden."
+        adding: "Zeitstempel wird erfasst …"
         cancel: "Abbrechen"
         close: "Schliessen"
         copied: "Link kopiert."
@@ -385,6 +427,7 @@ priv fn german() -> Texts {
         error_duration: "Bitte gib eine Dauer zwischen 0:01 und 24:00 ein, zum Beispiel 1:30 oder 1,5."
         error_export: "Der Export ist fehlgeschlagen."
         error_gone: "Dieser Eintrag existiert nicht mehr."
+        error_import: "Diese Datei ist kein JSON-Export von Timekeeper."
         error_range: "Das Enddatum darf nicht vor dem Startdatum liegen, und der Zeitraum darf höchstens 10 Jahre umfassen."
         error_save: "Speichern fehlgeschlagen. Bitte versuche es erneut."
         error_time: "Bitte gib eine gültige Zeit ein."
@@ -393,10 +436,16 @@ priv fn german() -> Texts {
         export_button: "Exportieren"
         exported: "{0} wurde erstellt."
         file_format: "Format"
-        range_first: "Von"
         go_to_today: "Zu heute"
         hours: "Stunden"
-        stamp_in: "Ein"
+        import_bad: "Beschädigte Einträge, die ausgelassen werden: {0}"
+        import_button: "Importieren"
+        import_choose: "JSON-Datei wählen"
+        import_done: "Importiert: {0} neu, {1} geändert."
+        import_hint: "Übernimmt einen JSON-Export dieser App oder des ursprünglichen Timekeepers. Einträge, die es nur hier gibt, bleiben, und von zwei Versionen gewinnt die neuere. Gelöschte Einträge kommen zurück, wenn sie in der Datei stehen."
+        import_nothing: "Es gibt nichts zu importieren."
+        import_plan: "Neu: {0}, geändert: {1}, unverändert: {2}"
+        import_title: "Import"
         inactive: "Inaktiv"
         inactive_count: "{0} inaktiv"
         inactive_hint: "Inaktive Zeitstempel zählen erst, wenn du sie aktivierst."
@@ -410,7 +459,7 @@ priv fn german() -> Texts {
         language: "Sprache"
         language_auto: "Automatisch"
         links: "Links"
-        local_data: "Alle Einträge sind nur auf diesem Gerät gespeichert. Exportiere sie regelmässig, wenn du eine Sicherung brauchst."
+        local_data: "Alle Einträge sind nur auf diesem Gerät gespeichert. Exportiere sie regelmässig, wenn du eine Sicherung brauchst. Eine JSON-Datei lässt sich wieder importieren."
         main_navigation: "Hauptnavigation"
         month_as_pdf: "Monat als PDF"
         month_total: "Monatstotal"
@@ -418,14 +467,14 @@ priv fn german() -> Texts {
         nav_settings: "Einstellungen"
         nav_time: "Zeit"
         next_day: "Nächster Tag"
-        next_month: "Nächster Monat"
-        next_week: "Nächste Woche"
         next_in: "nächster: Ein"
+        next_month: "Nächster Monat"
         next_out: "nächster: Aus"
+        next_week: "Nächste Woche"
         no_difference: "noch keine Differenz"
         no_entries: "Keine Einträge."
-        note: "Notiz"
         not_found: "Seite nicht gefunden"
+        note: "Notiz"
         nothing_added: "Es wurde nichts erfasst."
         out: "Aus"
         pdf_created: "Erstellt am {0}"
@@ -435,13 +484,15 @@ priv fn german() -> Texts {
         pdf_title: "Arbeitszeit {0}"
         pdf_title_range: "Arbeitszeit {0} – {1}"
         preset_last_month: "Letzter Monat"
-        presets: "Schnellauswahl"
         preset_this_month: "Dieser Monat"
         preset_this_week: "Diese Woche"
         preset_this_year: "Dieses Jahr"
+        presets: "Schnellauswahl"
         previous_day: "Vorheriger Tag"
         previous_month: "Vorheriger Monat"
         previous_week: "Vorherige Woche"
+        range_first: "Von"
+        range_last: "Bis"
         reload: "Neu laden"
         running_since: "Läuft: {0}"
         save: "Speichern"
@@ -449,12 +500,13 @@ priv fn german() -> Texts {
         saved_on_day: "Gespeichert am {0}."
         sign_add: "Addieren"
         sign_subtract: "Abziehen"
+        stamp_in: "Ein"
+        stamp_now: "Jetzt stempeln"
         stamped: "Zeitstempel {0} erfasst."
         stamped_inactive: "Inaktiver Zeitstempel {0} erfasst."
         stamped_inactive_on_day: "Inaktiver Zeitstempel erfasst: {0} {1}."
         stamped_on_day: "Zeitstempel erfasst: {0} {1}."
         stamped_today: "Zeitstempel {0} für heute erfasst."
-        stamp_now: "Jetzt stempeln"
         stamps_to_today: "Du siehst einen anderen Tag. Der Button erfasst für heute ({0})."
         state: "Status"
         state_complete: "Vollständig"
@@ -465,22 +517,21 @@ priv fn german() -> Texts {
         summary: "Übersicht"
         target: "Soll"
         time: "Zeit"
-        range_last: "Bis"
         today: "Heute"
         total: "Total"
         undo: "Rückgängig"
         update_available: "Update verfügbar"
-        view_title: "Ansicht"
         view_day: "Tag"
         view_month: "Monat"
+        view_title: "Ansicht"
         view_week: "Woche"
         week_number: "KW {0}"
         week_title: "KW {0}: {1} – {2}"
         week_total: "Wochentotal"
+        work_time: "Arbeitszeit"
         workday_length: "Länge eines Arbeitstags (h:mm)"
         workdays: "Arbeitstage"
         worked: "Gearbeitet"
-        work_time: "Arbeitszeit"
         xlsx_days_sheet: "Tage"
         xlsx_difference: "Differenz (h)"
         xlsx_difference_text: "Differenz (h:mm)"

@@ -16,11 +16,13 @@ visit the app also works offline and can be installed.
 
 ## Run
 
-Every successful [CI run](../../actions/workflows/ci.yml) has the finished app as artifact `timekeeper-blood`. Any web server for static
-files can serve it, also in a subfolder. Opening `index.html` as a file does not work, and everything except `localhost` needs HTTPS.
+The app is at **https://rogerbriggen.github.io/timekeeper-blood/**. Every merge to `main` publishes it there with GitHub Pages, after all tests
+have passed. Installed apps offer the new version the next time they are opened.
 
-To publish it with GitHub Pages, select *Settings > Pages > Source: GitHub Actions* once, then *Actions > CI > Run workflow* on `main` with
-*Publish the app* ticked. It is not published otherwise.
+To host it yourself, take the artifact `timekeeper-blood` of a successful [CI run](../../actions/workflows/ci.yml). Any web server for
+static files can serve it, also in a subfolder. Opening `index.html` as a file does not work, and everything except `localhost` needs HTTPS.
+
+A fork needs *Settings > Pages > Source: GitHub Actions* once, otherwise its publishing job fails.
 
 ## Links
 

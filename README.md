@@ -6,6 +6,11 @@ This is the web app of [timekeeper](https://github.com/rogerbriggen/timekeeper) 
 standalone: there is no server, no account and no synchronization. All entries stay in the browser (IndexedDB), and after the first
 visit the app also works offline and can be installed.
 
+[![Video about timekeeper-blood](video/preview.jpg)](video/timekeeper-blood.mp4)
+
+*A short video about the app (in German, with sound). The video is written in Blood as well, with
+[Bloodshot](https://github.com/anomalyco/bloodshot): [source](video/timekeeper_blood.blood).*
+
 - Stamp in and out, add or edit timestamps and hours, with undo
 - Day, week and month with target and difference
 - Vacation and public holidays, as whole or half days, with a vacation allowance per year and its balance

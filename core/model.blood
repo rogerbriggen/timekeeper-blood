@@ -1,0 +1,115 @@
+/// What is recorded: timestamps and manually entered hours.
+namespace timekeeper
+
+/// Longest note, in characters.
+pub const MAX_NOTE: u64 = 500
+
+/// Local time in minutes since 1970-01-01T00:00, and its distance from UTC in minutes.
+@derive(Copy, Eq, Show)
+pub struct Stamp { pub local: i64, pub offset: i64 }
+
+pub fn Stamp.utc(s: Stamp) -> i64 { s.local - s.offset }
+
+/// Minutes since midnight.
+pub fn Stamp.minute(s: Stamp) -> i64 { ((s.local % DAY_MINUTES) + DAY_MINUTES) % DAY_MINUTES }
+
+pub fn Stamp.day(s: Stamp) -> i64 { (s.local - s.minute()) / DAY_MINUTES }
+
+@derive(Copy, Eq, Show)
+pub enum Value {
+    /// The timestamps of a day are paired in/out alternately.
+    At(Stamp)
+    /// Manually entered minutes, positive or negative.
+    Amount(i64)
+}
+
+@derive(Eq, Show)
+pub struct Entry {
+    pub id: str
+    /// The local calendar day to which the entry belongs.
+    pub day: i64
+    pub value: Value
+    /// Empty if there is none.
+    pub note: str
+    /// A timestamp which is only a reminder. It does not count until the user activates it.
+    pub inactive: bool
+    /// UTC time of the last change in milliseconds.
+    pub modified: i64
+}
+
+pub fn Entry.is_stamp(e: Entry) -> bool { e.value is .At(_) }
+
+/// 0 for manually entered hours.
+pub fn Entry.utc(e: Entry) -> i64 {
+    match e.value {
+        .At(stamp) => stamp.utc()
+        .Amount(_) => 0
+    }
+}
+
+/// Minutes since midnight; 0 for manually entered hours.
+pub fn Entry.minute(e: Entry) -> i64 {
+    match e.value {
+        .At(stamp) => stamp.minute()
+        .Amount(_) => 0
+    }
+}
+
+/// 0 for a timestamp.
+pub fn Entry.amount(e: Entry) -> i64 {
+    match e.value {
+        .At(_) => 0
+        .Amount(minutes) => minutes
+    }
+}
+
+/// By day, timestamps first and in the order of time. Equal ones are ordered by their id, so that the
+/// result never depends on the order in which they were stored.
+pub fn compare_entries(a: Entry, b: Entry) -> Ordering {
+    let kind_a: u8 = if a.is_stamp() { 0 } else { 1 }
+    let kind_b: u8 = if b.is_stamp() { 0 } else { 1 }
+    let order = a.day.cmp(b.day)
+    if order != .Equal { return order }
+    let kinds = kind_a.cmp(kind_b)
+    if kinds != .Equal { return kinds }
+    let times = a.utc().cmp(b.utc())
+    if times != .Equal { return times }
+    std.text.cmp(a.id, b.id)
+}
+
+/// Consistency check for entries which were read from the storage.
+pub fn is_valid(e: Entry) -> bool {
+    if e.id.is_empty() || !is_allowed_day(e.day) || char_count(e.note) > MAX_NOTE { return false }
+    match e.value {
+        .At(stamp) => stamp.day() == e.day && stamp.offset > -DAY_MINUTES && stamp.offset < DAY_MINUTES
+        .Amount(minutes) => !e.inactive && is_valid_amount(minutes)
+    }
+}
+
+pub fn is_valid_amount(minutes: i64) -> bool {
+    minutes != 0 && minutes >= -DAY_MINUTES && minutes <= DAY_MINUTES
+}
+
+pub fn char_count(text: str) -> u64 {
+    let count: u64 = 0
+    for _ in text.chars() { count += 1 }
+    count
+}
+
+@derive(Eq, Show)
+pub struct Settings {
+    /// Length of a workday in minutes.
+    pub workday: i64
+    /// From Monday to Sunday.
+    pub workdays: Vec<bool>
+    /// "de", "en", or empty to follow the browser.
+    pub language: str
+}
+
+pub fn Settings.default() -> Settings {
+    Settings { workday: 480, workdays: [true, true, true, true, true, false, false], language: "" }
+}
+
+pub fn Settings.target(s: Settings, day: i64) -> i64 {
+    if s.workdays[weekday(day)] { s.workday } else { 0 }
+}

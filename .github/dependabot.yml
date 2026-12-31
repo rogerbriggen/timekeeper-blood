@@ -1,0 +1,16 @@
+# Dependabot does not know Blood; its version is updated by hand in workspace.blood and ci.yml.
+
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "cron"
+      cronjob: "0 5 * * *"
+      timezone: "Europe/Zurich"
+    cooldown:
+      default-days: 3
+    groups:
+      GitHub-actions:
+        patterns:
+          - "actions/*"

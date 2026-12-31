@@ -1,0 +1,127 @@
+/// Dates, times and names in the language of the user.
+namespace timekeeper
+
+@derive(Eq, Show)
+pub struct Locale {
+    pub language: Language
+    /// English with the order and the 12 hours of the United States.
+    pub american: bool
+    /// For example `de-CH`, for the `lang` attribute and the PDF.
+    pub tag: str
+}
+
+/// The language comes from the settings ("de" or "en") or else from the device. The regional variant of the
+/// device is kept where it matches the language.
+///
+/// `preferred` are the languages of the device separated by commas, the most preferred one first.
+pub fn Locale.resolve(setting: str, preferred: str) -> Locale {
+    let tags = preferred.split(",")
+    let code = if setting == "de" || setting == "en" { setting.clone() } else { "" }
+    for tag in tags {
+        let base = language_of(tag)
+        if code.is_empty() && (base == "de" || base == "en") { code = base }
+    }
+    if code.is_empty() { code = "en" }
+
+    let found = if code == "de" { "de-CH" } else { "en-GB" }
+    for tag in tags {
+        if is_tag(tag) && language_of(tag) == code && tag.contains("-") {
+            found = tag.trim()
+            break
+        }
+    }
+    Locale {
+        language: if code == "de" { .German } else { .English }
+        american: std.text.ascii_lower_str(found) == "en-us"
+        tag: found
+    }
+}
+
+priv fn language_of(tag: str) -> str {
+    let parts = tag.trim().split("-")
+    std.text.ascii_lower_str(parts[0])
+}
+
+priv fn is_tag(tag: str) -> bool {
+    let text = tag.trim()
+    if text.len() > 35 { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        if !letter && !(c >= '0' && c <= '9') && c != '-' { return false }
+    }
+    true
+}
+
+priv const GERMAN_MONTHS: [str; 12] = [
+    "Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember",
+]
+priv const GERMAN_DAYS: [str; 7] = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+priv const ENGLISH_MONTHS: [str; 12] = [
+    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+]
+priv const ENGLISH_DAYS: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+/// `index` is 0 for Monday.
+pub fn Locale.weekday_name(l: Locale, index: u64) -> str {
+    match l.language {
+        .German => GERMAN_DAYS[index].clone()
+        .English => ENGLISH_DAYS[index].clone()
+    }
+}
+
+pub fn Locale.weekday_short(l: Locale, index: u64) -> str {
+    match l.language {
+        .German => GERMAN_DAYS[index][..2]
+        .English => ENGLISH_DAYS[index][..3]
+    }
+}
+
+priv fn Locale.month_name(l: Locale, month: u64) -> str {
+    match l.language {
+        .German => GERMAN_MONTHS[month - 1].clone()
+        .English => ENGLISH_MONTHS[month - 1].clone()
+    }
+}
+
+/// For example `Donnerstag, 24. Dezember 2026`.
+pub fn Locale.long_date(l: Locale, day: i64) -> str {
+    let date = date_of(day)
+    let name = l.weekday_name(weekday(day))
+    let month = l.month_name(date.month.to_u64())
+    let number = date.day.to_i64()
+    let year = date.year.to_i64()
+    if l.american { return "$name, $month $number, $year" }
+    match l.language {
+        .German => "$name, $number. $month $year"
+        .English => "$name, $number $month $year"
+    }
+}
+
+/// For example `24.12.2026`.
+pub fn Locale.short_date(l: Locale, day: i64) -> str {
+    let date = date_of(day)
+    let number = date.day.to_i64()
+    let month = date.month.to_i64()
+    let year = date.year.to_i64()
+    if l.american { return "$month/$number/$year" }
+    match l.language {
+        .German => "${two(number)}.${two(month)}.$year"
+        .English => "${two(number)}/${two(month)}/$year"
+    }
+}
+
+/// For example `Dezember 2026`.
+pub fn Locale.month(l: Locale, day: i64) -> str {
+    let date = date_of(day)
+    "${l.month_name(date.month.to_u64())} ${date.year.to_i64()}"
+}
+
+/// For example `14:30`; `minute` counts from midnight.
+pub fn Locale.time(l: Locale, minute: i64) -> str {
+    if !l.american { return clock(minute) }
+    let hour = minute / 60
+    let half = if hour < 12 { "AM" } else { "PM" }
+    let shown = if hour % 12 == 0 { 12 } else { hour % 12 }
+    "$shown:${two(minute % 60)} $half"
+}

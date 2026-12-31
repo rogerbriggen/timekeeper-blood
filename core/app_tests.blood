@@ -1,0 +1,124 @@
+namespace timekeeper
+
+priv fn send(mut s: State, event: str, ms: i64) -> str needs { Zone } {
+    s.handle(std.bytes.of_str(event), Moment { ms, random: ms.to_u64(), more_random: 5 })
+}
+
+/// 2026-12-24 14:30 in Zurich.
+priv const NOW_MS: i64 = 1798119000000
+
+priv fn started(languages: str) -> State needs { Zone } {
+    let s = State.new()
+    let _ = send(mut s, "{\"type\":\"load\",\"hash\":\"#/\",\"address\":\"https://example.org/\",\"languages\":\"$languages\"}", NOW_MS)
+    s
+}
+
+test "the language follows the settings, then the device, and keeps the region" {
+    for (setting, preferred, tag) in [
+        ("", "de-AT,en", "de-AT"), ("", "fr-CH,en-US,de", "en-US"), ("", "fr", "en-GB"), ("de", "en-US", "de-CH"),
+        ("en", "de-DE,en-AU", "en-AU"), ("", "de-<b>", "de-CH"), ("", "", "en-GB"),
+    ] {
+        assert Locale.resolve(setting, preferred).tag == tag
+    }
+}
+
+test "dates and times are written as usual in each language" {
+    let day = d("2026-03-05")
+    let german = Locale.resolve("de", "")
+    assert german.long_date(day) == "Donnerstag, 5. März 2026"
+    assert german.short_date(day) == "05.03.2026"
+    assert german.weekday_short(3) == "Do"
+    assert german.time(845) == "14:05"
+    let british = Locale.resolve("en", "")
+    assert british.long_date(day) == "Thursday, 5 March 2026"
+    assert british.short_date(day) == "05/03/2026"
+    let american = Locale.resolve("", "en-US")
+    assert american.long_date(day) == "Thursday, March 5, 2026"
+    assert american.short_date(day) == "3/5/2026"
+    assert american.time(845) == "2:05 PM"
+    assert american.time(5) == "12:05 AM"
+    assert american.time(725) == "12:05 PM"
+}
+
+test "placeholders are filled once" {
+    assert fill("{0} – {1} {2} {x} {", ["{1}", "b"]) == "{1} – b {2} {x} {"
+}
+
+test "text is escaped for HTML and XML" {
+    assert esc("<a b='c' d=\"e\">&ü") == "&lt;a b=&#39;c&#39; d=&quot;e&quot;&gt;&amp;ü"
+    let xml = ""
+    push_xml(mut xml, "a\u{1}<\r\n&\u{ffff}😀")
+    assert xml == "a&lt;&#13;\n&amp;😀"
+}
+
+test "an entry is the same after it was stored and read" {
+    provide { Zone.Zurich } {
+        let entry = at("2026-07-01", "08:15")
+        entry.note = "a \"b\"\n\u{1f600}"
+        entry.inactive = true
+        entry.modified = NOW_MS + 45
+        for e in [entry, hours("2026-12-24", -90)] {
+            let text = std.bytes.of_str(entry_json(e))
+            assert read_entry(std.json.Cursor.new(text)) == .Some(e.clone())
+        }
+    }
+}
+
+test "settings are the same after they were stored and read, and defaults replace what is damaged" {
+    let settings = Settings { workday: 504, workdays: [true, false, true, true, false, false, true], language: "de" }
+    let text = std.bytes.of_str(settings_json(settings))
+    assert read_settings(std.json.Cursor.new(text)) == settings
+    for bad in ["{}", "[]", "{\"work\":{\"workdayMinutes\":0},\"language\":\"fr\"}", "{\"work\":7}"] {
+        let bytes = std.bytes.of_str(bad)
+        assert read_settings(std.json.Cursor.new(bytes)) == Settings.default()
+    }
+}
+
+test "a note which a spreadsheet could run is neutralized in CSV" {
+    let entry = hours("2026-12-24", 30)
+    for (note, field) in [
+        ("=1", ";'=1;"), (" +1", ";' +1;"), ("\u{ff1d}1", ";'\u{ff1d}1;"), ("a=1", ";a=1;"), ("", ";;"), ("a;\"b\"", ";\"a;\"\"b\"\"\";"),
+    ] {
+        entry.note = note.clone()
+        let text = std.text.from_utf8_lossy(export_csv([entry.clone()]))
+        assert text.contains(";30$field")
+    }
+}
+
+test "characters which the PDF fonts do not have are replaced" {
+    assert encode_text("Aü€–Łőș\u{301}\u{200b}\t漢") == [0x41, 0xfc, 0x80, 0x96, 0x4c, 0x6f, 0x3f, 0x20, 0x3f]
+    assert Font.Regular.width(encode_text("i"), 1000.0) == 222.0
+}
+
+test "a change is shown only after it was stored" {
+    provide { Zone.Zurich } {
+        let s = started("en")
+        let answer = send(mut s, "{\"type\":\"action\",\"name\":\"stamp\"}", NOW_MS)
+        assert answer.contains("\"write\":{")
+        assert s.entries.is_empty()
+        let _ = send(mut s, "{\"type\":\"stored\",\"ok\":true}", NOW_MS)
+        assert s.entries.len() == 1
+        assert s.entries[0].minute() == 14 * 60 + 30
+        assert s.toast is .Some(_)
+    }
+}
+
+test "today follows the clock over midnight" {
+    provide { Zone.Zurich } {
+        let s = started("de")
+        let _ = send(mut s, "{\"type\":\"tick\"}", NOW_MS + 10 * 3_600_000)
+        assert iso(s.shown_day()) == "2026-12-25"
+    }
+}
+
+test "events which make no sense change nothing" {
+    provide { Zone.Zurich } {
+        let s = started("de")
+        for event in ["", "[]", "{", "{\"type\":5}", "{\"type\":\"action\",\"name\":\"dialog-save\"}", "{\"type\":\"stored\",\"ok\":true}",
+            "{\"type\":\"action\",\"name\":\"edit\",\"arg\":\"x\"}", "{\"type\":\"action\",\"name\":\"confirm\"}"] {
+            let _ = send(mut s, event, NOW_MS)
+            assert s.entries.is_empty()
+            assert s.dialog is .None
+        }
+    }
+}

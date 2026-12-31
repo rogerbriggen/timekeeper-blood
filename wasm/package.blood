@@ -1,0 +1,12 @@
+/// The functions which the browser calls, and the one which it provides.
+Package {
+    name: "timekeeper_wasm"
+    version: "0.1.0"
+    entry: "timekeeper_wasm.root"
+    deps: [Dep { name: "timekeeper", caps: [] }]
+    caps: []
+    ffi: Ffi {
+        symbols: ["tk_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

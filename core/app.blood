@@ -1,0 +1,834 @@
+/// The state of the app and how it changes.
+///
+/// The browser sends one event after the other and gets back the whole page and what it has to do. A change is
+/// first written to the storage and only then shown: it waits in `State.pending` until the event `stored`.
+namespace timekeeper
+
+/// How many timestamps links add without asking, and within how many minutes. The app cannot tell a foreign
+/// link from one of the user, so this limits what a foreign one can do.
+pub const LINK_LIMIT: u64 = 2
+pub const LINK_WINDOW: i64 = 15
+
+priv const MAX_EXPORT_DAYS: i64 = 3660
+
+@derive(Copy, Eq, Show)
+pub enum Route {
+    /// `.None` is always the current day.
+    Day(Option<i64>)
+    Week(Option<i64>)
+    Month(Option<i64>)
+    Export
+    Settings
+    Add
+    NotFound
+}
+
+@derive(Copy, Eq, Show)
+pub enum Problem {
+    Date
+    Time
+    Duration
+    Range
+    Workday
+    Gone
+    Save
+    Changed
+    Export
+    LinkDate
+    LinkTime
+    LinkDateWithoutTime
+    LinkNote
+    LinkInactive
+    LinkText
+}
+
+pub struct Dialog {
+    /// Tells the browser that this is not the previous dialog.
+    pub key: i64
+    pub is_stamp: bool
+    /// The entry in the version which the user has seen, or `.None` to add one.
+    pub shown: Option<Entry>
+    pub day: i64
+    pub problem: Option<Problem>
+}
+
+pub enum Undo {
+    Delete(str)
+    Restore(Entry)
+    Deactivate(str)
+}
+
+pub struct Toast { pub id: i64, pub text: str, pub undo: Option<Undo> }
+
+pub enum AddState {
+    Adding
+    Confirm(Entry)
+    Failed(Problem)
+}
+
+@derive(Copy, Eq, Show)
+pub enum FileFormat { Excel, Pdf, Csv, Json }
+
+pub struct ExportForm {
+    pub first: str
+    pub last: str
+    pub format: FileFormat
+    pub problem: Option<Problem>
+    pub done: str
+}
+
+priv enum Change {
+    /// `expected` is the time of the stored version which is replaced, 0 if there must not be one.
+    Put { entry: Entry, expected: i64 }
+    Delete { id: str, expected: i64 }
+    Settings(Settings)
+    /// An entry which a link adds without asking, and the times of such entries.
+    Link { entry: Entry, times: Vec<i64> }
+}
+
+/// What happens as soon as the change is stored.
+priv struct Pending { change: Change, text: str, undo: Option<Undo>, go: str, replace: bool }
+
+/// What the browser has to do after this event.
+priv struct Effects {
+    go: str
+    replace: bool
+    focus: bool
+    write: str
+    file: str
+    copy: str
+    update: bool
+}
+
+priv fn Effects.none() -> Effects {
+    Effects { go: "", replace: false, focus: false, write: "", file: "", copy: "", update: false }
+}
+
+pub struct State {
+    pub entries: Vec<Entry>
+    pub settings: Settings
+    /// The languages of the device.
+    pub preferred: str
+    /// Address of the app without the part after `#`.
+    pub address: str
+    pub route: Route
+    pub now: Now
+    pub dialog: Option<Dialog>
+    pub toast: Option<Toast>
+    /// Something failed outside a dialog and a form.
+    pub problem: Option<Problem>
+    pub add: AddState
+    pub form: ExportForm
+    pub workday: str
+    pub workday_wrong: bool
+    pub copied: Option<bool>
+    pub update_available: bool
+    /// Content of the last export.
+    pub file: Vec<u8>
+    link_times: Vec<i64>
+    pending: Option<Pending>
+    effects: Effects
+    moment: Moment
+    counter: i64
+}
+
+/// The time of an event and what a new id needs.
+@derive(Copy)
+pub struct Moment {
+    /// UTC in milliseconds.
+    pub ms: i64
+    pub random: u64
+    pub more_random: u64
+}
+
+pub fn State.new() -> State {
+    State {
+        entries: []
+        settings: Settings.default()
+        preferred: ""
+        address: ""
+        route: .Day(.None)
+        now: Now { utc: 0, today: 0 }
+        dialog: .None
+        toast: .None
+        problem: .None
+        add: .Adding
+        form: ExportForm { first: "", last: "", format: .Excel, problem: .None, done: "" }
+        workday: ""
+        workday_wrong: false
+        copied: .None
+        update_available: false
+        file: []
+        link_times: []
+        pending: .None
+        effects: Effects.none()
+        moment: Moment { ms: 0, random: 0, more_random: 0 }
+        counter: 0
+    }
+}
+
+pub fn State.locale(s: State) -> Locale { Locale.resolve(s.settings.language, s.preferred) }
+
+pub fn State.texts(s: State) -> Texts { Texts.of(s.locale().language) }
+
+/// Handles an event and returns the page and the effects as JSON. An event which cannot be read changes nothing.
+pub fn State.handle(mut s: State, event: [u8], moment: Moment) -> str needs { Zone } {
+    s.effects = Effects.none()
+    s.moment = moment
+    let utc = moment.ms / 60_000
+    s.now = Now { utc, today: stamp_at(utc).day() }
+
+    let at = std.json.Cursor.new(event)
+    match text_of(at, "type") {
+        "load" => s.load(at)
+        "data" => s.read_data(at)
+        "route" => s.open_route(text_of(at, "hash"))
+        "action" => s.act(text_of(at, "name"), text_of(at, "arg"), at)
+        "change" => s.change_input(text_of(at, "name"), text_of(at, "value"))
+        "stored" => s.finish_pending(flag_of(at, "ok"), flag_of(at, "changed"))
+        "saved" => s.finish_file(text_of(at, "name"), flag_of(at, "ok"), flag_of(at, "cancelled"))
+        "copied" => s.copied = .Some(flag_of(at, "ok"))
+        "toast-end" => s.end_toast(text_of(at, "id"))
+        "update-available" => s.update_available = true
+        _ => {}
+    }
+    s.output()
+}
+
+priv fn text_of(at: std.json.Cursor, key: str) -> str { (try at.str_or(key, "")).ok() ?? "" }
+
+priv fn flag_of(at: std.json.Cursor, key: str) -> bool { (try at.bool_or(key, false)).ok() ?? false }
+
+priv fn State.output(s: State) -> str {
+    let e = s.effects
+    let toast = if s.toast is .Some(t) { "\"${t.id}\"" } else { "null" }
+    let page = render(s)
+    let out = "{\"html\":${json_text(page.html)},\"title\":${json_text(page.title)},\"lang\":${json_text(s.locale().tag)}"
+    out.push(",\"toast\":$toast,\"focus\":${e.focus},\"update\":${e.update}")
+    if !e.go.is_empty() { out.push(",\"go\":{\"hash\":${json_text(e.go)},\"replace\":${e.replace}}") }
+    if !e.write.is_empty() { out.push(",\"write\":${e.write}") }
+    if !e.file.is_empty() { out.push(",\"file\":${e.file}") }
+    if !e.copy.is_empty() { out.push(",\"copy\":${json_text(e.copy)}") }
+    out.push("}")
+    out
+}
+
+// --- Data and addresses ---
+
+priv fn State.load(mut s: State, at: std.json.Cursor) needs { Zone } {
+    s.preferred = text_of(at, "languages")
+    s.address = text_of(at, "address")
+    s.read_data(at)
+    s.open_route(text_of(at, "hash"))
+    s.effects.focus = false
+}
+
+/// Everything which is stored, at the start and after a change in another window.
+priv fn State.read_data(mut s: State, at: std.json.Cursor) {
+    let entries: Vec<Entry> = []
+    if (try at.opt_field("entries")).ok() is .Some(.Some(list)) {
+        let items = list
+        while (try items.next_elem()).ok() is .Some(.Some(item)) {
+            if read_entry(item) is .Some(e) { entries.push(e) }
+        }
+    }
+    s.entries = entries
+
+    let before = format_duration(s.settings.workday)
+    s.settings = if (try at.opt_field("settings")).ok() is .Some(.Some(found)) { read_settings(found) } else { Settings.default() }
+    // An input which the user has just edited keeps its text.
+    if s.workday == before { s.workday = format_duration(s.settings.workday) }
+
+    let times: Vec<i64> = []
+    if (try at.opt_field("links")).ok() is .Some(.Some(list)) {
+        let items = list
+        while (try items.next_elem()).ok() is .Some(.Some(item)) {
+            if (try item.as_i64()).ok() is .Some(time) { times.push(time) }
+        }
+    }
+    s.link_times = times
+}
+
+/// `hash` is the part of the address from `#` on, for example `#/day/2026-12-24`.
+priv fn State.open_route(mut s: State, hash: str) needs { Zone } {
+    let path = if hash.starts_with("#") { hash[1..].clone() } else { hash.clone() }
+    let query = ""
+    if (try path.find("?")).ok() is .Some(mark) {
+        query = path[mark + 1..].clone()
+        path = path[..mark].clone()
+    }
+    let parts: Vec<str> = []
+    for part in path.split("/") { if !part.is_empty() { parts.push(part.clone()) } }
+
+    let name = if parts.is_empty() { "" } else { parts[0].clone() }
+    let day: Option<i64> = if parts.len() == 2 { parse_day(parts[1]) } else { .None }
+    s.route = if parts.len() > 2 { .NotFound } else {
+        match name {
+            "" => .Day(.None)
+            "day" => .Day(day)
+            "week" => .Week(day)
+            "month" => .Month(day)
+            "export" => .Export
+            "settings" => .Settings
+            "add" => .Add
+            _ => .NotFound
+        }
+    }
+    s.reset_page()
+    if s.route == .Add { s.open_link(query) }
+}
+
+priv fn State.reset_page(mut s: State) {
+    s.dialog = .None
+    s.problem = .None
+    s.copied = .None
+    s.workday = format_duration(s.settings.workday)
+    s.workday_wrong = false
+    let month = month_of(s.now.today)
+    s.form = ExportForm { first: iso(month.first), last: iso(month.last), format: .Excel, problem: .None, done: "" }
+    s.effects.focus = true
+}
+
+priv fn State.go(mut s: State, hash: str, replace: bool) needs { Zone } {
+    s.open_route(hash)
+    s.effects.go = hash.clone()
+    s.effects.replace = replace
+}
+
+// --- Links which add a timestamp ---
+
+/// `.Some("")` for a parameter without a value, and `.None` for a missing one.
+priv fn parameter(query: str, name: str) -> Option<str> { (try std.url.query_param(query, name)).ok() }
+
+priv fn State.open_link(mut s: State, query: str) needs { Zone } {
+    match s.read_link(query) {
+        .Err(problem) => s.add = .Failed(problem)
+        .Ok(entry) => {
+            let recent: Vec<i64> = []
+            for time in s.link_times {
+                // A time in the future is from before the clock was set back. Taken as now it still ends.
+                let past = std.num.min(time, s.moment.ms)
+                if past > s.moment.ms - LINK_WINDOW * 60_000 { recent.push(past) }
+            }
+            if parameter(query, "confirm") is .Some(_) {
+                s.add = .Confirm(entry)
+                return
+            }
+            // From now on this address only asks. Otherwise it would add another timestamp if the page is
+            // loaded again with the tabs of the last session.
+            s.effects.go = "#/add?${if query.is_empty() { "" } else { "$query&" }}confirm=true"
+            s.effects.replace = true
+            if recent.len() >= LINK_LIMIT {
+                s.add = .Confirm(entry)
+                return
+            }
+            s.add = .Adding
+            recent.push(s.moment.ms)
+            s.store_added(.Link { entry: entry.clone(), times: recent }, entry)
+        }
+    }
+}
+
+/// Looks for a name which does not exist, so that every parameter is decoded.
+priv fn is_readable(query: str) -> bool {
+    try {
+        let _ = std.url.query_param(query, " ")?
+        true
+    } catch {
+        std.NotFound { .. } => true
+        std.Malformed { .. } => false
+    }
+}
+
+/// The timestamp which a link describes. No time means now.
+priv fn State.read_link(s: State, query: str) -> Result<Entry, Problem> needs { Zone } {
+    // A name or value which cannot be decoded must not turn into another timestamp than the intended one.
+    if !is_readable(query) { return .Err(.LinkText) }
+
+    let date = parameter(query, "date") ?? ""
+    let time = parameter(query, "time") ?? ""
+    let note = parameter(query, "note") ?? ""
+    let inactive = match parameter(query, "inactive") {
+        .None => false
+        // Only a missing parameter means active: a mistake must not turn into a timestamp which counts.
+        .Some(value) => match std.text.ascii_lower_str(value) {
+            "true" | "1" => true
+            "false" | "0" => false
+            _ => return .Err(.LinkInactive)
+        }
+    }
+    let day = parse_day(date)
+    if !date.is_empty() && day is .None { return .Err(.LinkDate) }
+    if !date.is_empty() && time.is_empty() { return .Err(.LinkDateWithoutTime) }
+    if char_count(note.trim()) > MAX_NOTE { return .Err(.LinkNote) }
+
+    let stamp = stamp_at(s.now.utc)
+    if !time.is_empty() {
+        let .Some(minute) = parse_time(time) else { return .Err(.LinkTime) }
+        stamp = resolve_local(day ?? s.now.today, minute)
+    }
+    .Ok(s.new_entry(stamp.day(), .At(stamp), note, inactive))
+}
+
+/// Stores the timestamp of a link and then shows its day.
+priv fn State.store_added(mut s: State, move change: Change, entry: Entry) {
+    let t = s.texts()
+    let l = s.locale()
+    let time = l.time(entry.minute())
+    let today = entry.day == s.now.today
+    let text = if today {
+        fill(if entry.inactive { t.stamped_inactive } else { t.stamped }, [time])
+    } else {
+        fill(if entry.inactive { t.stamped_inactive_on_day } else { t.stamped_on_day }, [l.short_date(entry.day), time])
+    }
+    let go = if today { "#/" } else { "#/day/${iso(entry.day)}" }
+    s.store(Pending { change, text, undo: .Some(.Delete(entry.id.clone())), go, replace: true })
+}
+
+// --- Changes ---
+
+priv fn State.new_entry(s: State, day: i64, value: Value, note: str, inactive: bool) -> Entry {
+    let ms = std.num.max(s.moment.ms, 0).to_u64() & 0xffff_ffff_ffff
+    let id = std.Uuid.v7_from(ms, s.moment.more_random & 0xfff, s.moment.random & std.uuid.LOW_BITS)
+    Entry { id: id.text(), day, value, note: note.trim(), inactive, modified: s.moment.ms }
+}
+
+priv fn State.find(s: State, id: str) -> Option<Entry> {
+    for e in s.entries { if e.id == id { return .Some(e.clone()) } }
+    .None
+}
+
+/// A new version is always later than the one which it replaces, even if the clock was set back.
+priv fn State.replace(s: State, old: Entry, move new: Entry) -> Change {
+    new.modified = std.num.max(s.moment.ms, old.modified + 1)
+    .Put { entry: new, expected: old.modified }
+}
+
+/// Hands the change to the storage. The page changes when the event `stored` arrives.
+priv fn State.store(mut s: State, move pending: Pending) {
+    let out = "{"
+    let valid = true
+    match pending.change {
+        .Put { entry, expected } => {
+            valid = is_valid(entry)
+            out.push("\"id\":${json_text(entry.id)},\"expected\":$expected,\"entry\":${entry_json(entry)}")
+        }
+        .Delete { id, expected } => out.push("\"id\":${json_text(id)},\"expected\":$expected,\"entry\":null")
+        .Settings(settings) => out.push("\"settings\":${settings_json(settings)}")
+        .Link { entry, times } => {
+            valid = is_valid(entry)
+            out.push("\"id\":${json_text(entry.id)},\"expected\":0,\"entry\":${entry_json(entry)}")
+            // Another window can have counted a link in the meantime. Then nothing is stored.
+            out.push(",\"linksBefore\":${numbers(s.link_times)},\"links\":${numbers(times)}")
+        }
+    }
+    out.push("}")
+    if !valid {
+        s.fail(.Save)
+        return
+    }
+    s.effects.write = out
+    s.pending = .Some(pending)
+}
+
+priv fn numbers(values: Vec<i64>) -> str {
+    let parts: Vec<str> = []
+    for value in values { parts.push("$value") }
+    "[${std.text.join(parts, ",")}]"
+}
+
+priv fn State.fail(mut s: State, problem: Problem) {
+    if s.route == .Add {
+        s.add = .Failed(problem)
+        return
+    }
+    match move std.mem.replace(mut s.dialog, .None) {
+        .Some(dialog) => {
+            dialog.problem = .Some(problem)
+            s.dialog = .Some(dialog)
+        }
+        .None => s.problem = .Some(problem)
+    }
+}
+
+priv fn State.finish_pending(mut s: State, ok: bool, changed: bool) needs { Zone } {
+    let .Some(done) = std.mem.replace(mut s.pending, .None) else { return }
+    if !ok {
+        // If the link could not be counted, there would be no limit; asking loses nothing.
+        match done.change {
+            .Link { entry, times: _ } => s.add = .Confirm(entry.clone())
+            _ => s.fail(if changed { .Changed } else { .Save })
+        }
+        return
+    }
+
+    match move done.change {
+        .Put { entry, expected: _ } => s.put(entry)
+        .Delete { id, expected: _ } => s.remove(id)
+        .Settings(settings) => {
+            s.settings = settings
+            s.workday = format_duration(s.settings.workday)
+        }
+        .Link { entry, times } => {
+            s.put(entry)
+            s.link_times = times
+        }
+    }
+    s.dialog = .None
+    s.problem = .None
+    if !done.text.is_empty() { s.show_toast(done.text, move done.undo) }
+    if !done.go.is_empty() { s.go(done.go, done.replace) }
+}
+
+priv fn State.put(mut s: State, move entry: Entry) {
+    s.remove(entry.id)
+    s.entries.push(entry)
+}
+
+priv fn State.remove(mut s: State, id: str) {
+    s.entries.retain { e => e.id != id }
+}
+
+priv fn State.show_toast(mut s: State, text: str, move undo: Option<Undo>) {
+    s.counter += 1
+    s.toast = .Some(Toast { id: s.counter, text: text.clone(), undo })
+}
+
+priv fn State.end_toast(mut s: State, id: str) {
+    if s.toast is .Some(t) && "${t.id}" == id { s.toast = .None }
+}
+
+// --- What the user does ---
+
+priv fn State.act(mut s: State, name: str, arg: str, at: std.json.Cursor) needs { Zone } {
+    // The previous change is not stored yet, so this belongs to a page which is out of date.
+    if s.pending is .Some(_) { return }
+    match name {
+        "stamp" => s.stamp()
+        "activate" => s.set_inactive(arg, false)
+        "add-timestamp" => s.open_dialog(true, .None)
+        "add-hours" => s.open_dialog(false, .None)
+        "edit" => if s.find(arg) is .Some(e) { s.open_dialog(e.is_stamp(), .Some(e)) }
+        "dialog-close" => if s.dialog is .Some(d) && "${d.key}" == arg { s.dialog = .None }
+        "dialog-save" => s.save_dialog(at)
+        "dialog-delete" => s.delete_shown()
+        "toast-undo" => s.undo(arg)
+        "toast-close" => s.end_toast(arg)
+        "confirm" => s.confirm_link()
+        "preset" => s.apply_preset(arg)
+        "export" => s.export_form()
+        "month-pdf" => s.export_month()
+        "workday" => s.toggle_day(arg)
+        "copy" => s.effects.copy = s.link_address()
+        "update" => s.effects.update = true
+        _ => {}
+    }
+}
+
+/// The address which adds a timestamp.
+pub fn State.link_address(s: State) -> str { "${s.address}#/add" }
+
+/// The day, or a day of the period, which is shown.
+pub fn State.shown_day(s: State) -> i64 {
+    match s.route {
+        .Day(day) | .Week(day) | .Month(day) => day ?? s.now.today
+        _ => s.now.today
+    }
+}
+
+priv fn State.stamp(mut s: State) needs { Zone } {
+    let stamp = stamp_at(s.now.utc)
+    let entry = s.new_entry(stamp.day(), .At(stamp), "", false)
+    let t = s.texts()
+    let other = s.shown_day() != entry.day
+    let text = fill(if other { t.stamped_today } else { t.stamped }, [s.locale().time(entry.minute())])
+    let undo = Undo.Delete(entry.id.clone())
+    s.store(Pending {
+        change: .Put { entry, expected: 0 }, text, undo: .Some(undo), go: if other { "#/" } else { "" }, replace: false,
+    })
+}
+
+/// Makes an inactive timestamp count, or takes that back.
+priv fn State.set_inactive(mut s: State, id: str, inactive: bool) {
+    let .Some(old) = s.find(id) else { return }
+    if !old.is_stamp() || old.inactive == inactive { return }
+    let new = old.clone()
+    new.inactive = inactive
+    let text = if inactive { "" } else { fill(s.texts().activated, [s.locale().time(old.minute())]) }
+    let undo: Option<Undo> = if inactive { .None } else { .Some(.Deactivate(id.clone())) }
+    let change = s.replace(old, new)
+    s.store(Pending { change, text, undo, go: "", replace: false })
+}
+
+priv fn State.undo(mut s: State, id: str) {
+    let .Some(toast) = std.mem.replace(mut s.toast, .None) else { return }
+    if "${toast.id}" != id {
+        s.toast = .Some(toast)
+        return
+    }
+    match move toast.undo {
+        .Some(.Delete(entry)) => s.delete(entry, "", .None)
+        .Some(.Deactivate(entry)) => s.set_inactive(entry, true)
+        .Some(.Restore(entry)) => {
+            entry.modified = std.num.max(s.moment.ms, entry.modified + 1)
+            s.store(Pending { change: .Put { entry, expected: 0 }, text: "", undo: .None, go: "", replace: false })
+        }
+        .None => {}
+    }
+}
+
+priv fn State.delete(mut s: State, id: str, text: str, move undo: Option<Undo>) {
+    let .Some(old) = s.find(id) else { return }
+    let change = Change.Delete { id: id.clone(), expected: old.modified }
+    s.store(Pending { change, text: text.clone(), undo, go: "", replace: false })
+}
+
+priv fn State.confirm_link(mut s: State) {
+    if s.route != .Add { return }
+    let .Confirm(entry) = std.mem.replace(mut s.add, .Adding) else { return }
+    s.store_added(.Put { entry: entry.clone(), expected: 0 }, entry)
+}
+
+// --- The dialog ---
+
+priv fn State.open_dialog(mut s: State, is_stamp: bool, move shown: Option<Entry>) {
+    s.counter += 1
+    s.dialog = .Some(Dialog { key: s.counter, is_stamp, shown, day: s.shown_day(), problem: .None })
+}
+
+priv fn State.delete_shown(mut s: State) {
+    let shown: Option<Entry> = if s.dialog is .Some(d) { d.shown.clone() } else { .None }
+    let .Some(entry) = shown else { return }
+    match s.find(entry.id) {
+        .Some(current) => s.delete(current.id, s.texts().entry_deleted, .Some(.Restore(current.clone())))
+        .None => s.dialog = .None
+    }
+}
+
+priv fn State.save_dialog(mut s: State, at: std.json.Cursor) needs { Zone } {
+    let .Some(fields) = (try at.opt_field("fields")).ok() ?? .None else { return }
+    let .Some(dialog) = std.mem.replace(mut s.dialog, .None) else { return }
+    let result = s.read_dialog(dialog, fields)
+    let day = dialog.day
+    dialog.problem = .None
+    s.dialog = .Some(dialog)
+    match move result {
+        .Err(problem) => s.fail(problem)
+        .Ok(change) => {
+            let text = ""
+            if change is .Put { entry, expected: _ } && entry.day != day {
+                text = fill(s.texts().saved_on_day, [s.locale().short_date(entry.day)])
+            }
+            s.store(Pending { change, text, undo: .None, go: "", replace: false })
+        }
+    }
+}
+
+/// The change which the dialog describes. Another window can have stored a newer version since the dialog was
+/// opened, so only what differs from the shown version is changed.
+priv fn State.read_dialog(s: State, dialog: Dialog, fields: std.json.Cursor) -> Result<Change, Problem> needs { Zone } {
+    let .Some(day) = parse_day(text_of(fields, "date")) else { return .Err(.Date) }
+    let note = text_of(fields, "note").trim().clone()
+    let minute: i64 = 0
+    let amount: i64 = 0
+    if dialog.is_stamp {
+        let .Some(found) = parse_time(text_of(fields, "time")) else { return .Err(.Time) }
+        minute = found
+    } else {
+        let .Some(found) = parse_duration(text_of(fields, "duration")) else { return .Err(.Duration) }
+        if !is_valid_amount(found) { return .Err(.Duration) }
+        // A typed minus sign counts as well as the choice above the input.
+        amount = if text_of(fields, "sign") == "minus" && found > 0 { 0 - found } else { found }
+    }
+
+    let .Some(shown) = dialog.shown else {
+        let value = if dialog.is_stamp { Value.At(resolve_local(day, minute)) } else { Value.Amount(amount) }
+        let entry_day = if value is .At(stamp) { stamp.day() } else { day }
+        return .Ok(.Put { entry: s.new_entry(entry_day, value, note, false), expected: 0 })
+    }
+    let .Some(old) = s.find(shown.id) else { return .Err(.Gone) }
+
+    let new = old.clone()
+    if note != shown.note { new.note = note }
+    if dialog.is_stamp {
+        // Date and time belong together. Taking one from each version would give a time which nobody has entered.
+        let moved = day != shown.day || minute != shown.minute()
+        if moved {
+            let stamp = resolve_local(day, minute)
+            new.value = .At(stamp)
+            new.day = stamp.day()
+        }
+        // Somebody who only edits the note of an active timestamp does not confirm one which was deactivated since.
+        if moved || shown.inactive { new.inactive = false }
+    } else {
+        if day != shown.day { new.day = day }
+        if amount != shown.amount() { new.value = .Amount(amount) }
+    }
+    .Ok(s.replace(old, new))
+}
+
+// --- Inputs which take effect at once ---
+
+priv fn State.change_input(mut s: State, name: str, value: str) needs { Zone } {
+    match name {
+        "jump" => {
+            let .Some(day) = parse_day(value) else { return }
+            let view = match s.route {
+                .Week(_) => "week"
+                .Month(_) => "month"
+                _ => "day"
+            }
+            s.go("#/$view/${iso(day)}", false)
+        }
+        "from" => s.form.first = value.clone()
+        "to" => s.form.last = value.clone()
+        "format" => {
+            for format in FILE_FORMATS { if format.id() == value { s.form.format = format } }
+        }
+        "workday" => {
+            s.workday = value.clone()
+            let minutes = parse_duration(value) ?? 0
+            s.workday_wrong = minutes <= 0 || minutes > DAY_MINUTES
+            if !s.workday_wrong {
+                let settings = s.settings.clone()
+                settings.workday = minutes
+                s.store_settings(settings)
+            }
+        }
+        "language" => {
+            let settings = s.settings.clone()
+            settings.language = if value == "de" || value == "en" { value.clone() } else { "" }
+            s.store_settings(settings)
+        }
+        _ => {}
+    }
+}
+
+/// `day` is 0 for Monday.
+priv fn State.toggle_day(mut s: State, day: str) {
+    let settings = s.settings.clone()
+    for i in 0..settings.workdays.len() {
+        if "$i" == day { settings.workdays[i] = !settings.workdays[i] }
+    }
+    s.store_settings(settings)
+}
+
+priv fn State.store_settings(mut s: State, move settings: Settings) {
+    s.store(Pending { change: .Settings(settings), text: "", undo: .None, go: "", replace: false })
+}
+
+// --- Export ---
+
+pub const FILE_FORMATS: [FileFormat; 4] = [.Excel, .Pdf, .Csv, .Json]
+
+pub fn FileFormat.id(f: FileFormat) -> str {
+    match f {
+        .Excel => "xlsx"
+        .Pdf => "pdf"
+        .Csv => "csv"
+        .Json => "json"
+    }
+}
+
+pub fn FileFormat.label(f: FileFormat) -> str {
+    match f {
+        .Excel => "Excel"
+        .Pdf => "PDF"
+        .Csv => "CSV"
+        .Json => "JSON"
+    }
+}
+
+priv fn FileFormat.content_type(f: FileFormat) -> str {
+    match f {
+        .Excel => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        .Pdf => "application/pdf"
+        .Csv => "text/csv;charset=utf-8"
+        .Json => "application/json"
+    }
+}
+
+/// `this-week`, `this-month`, `last-month` or `this-year`.
+pub fn preset_range(preset: str, today: i64) -> Range {
+    match preset {
+        "this-week" => week_of(today)
+        "last-month" => month_of(add_months(today, -1))
+        "this-year" => year_of(today)
+        _ => month_of(today)
+    }
+}
+
+priv fn State.apply_preset(mut s: State, preset: str) {
+    let range = preset_range(preset, s.now.today)
+    s.form.first = iso(range.first)
+    s.form.last = iso(range.last)
+    s.form.problem = .None
+    s.form.done = ""
+}
+
+priv fn State.export_form(mut s: State) needs { Zone } {
+    s.form.problem = .None
+    s.form.done = ""
+    let .Some(first) = parse_day(s.form.first) else {
+        s.form.problem = .Some(.Date)
+        return
+    }
+    let .Some(last) = parse_day(s.form.last) else {
+        s.form.problem = .Some(.Date)
+        return
+    }
+    if last < first || last - first >= MAX_EXPORT_DAYS {
+        s.form.problem = .Some(.Range)
+        return
+    }
+    s.export(Range { first, last }, s.form.format)
+}
+
+priv fn State.export_month(mut s: State) needs { Zone } {
+    s.problem = .None
+    s.export(month_of(s.shown_day()), .Pdf)
+}
+
+/// Creates the file and has the browser save it.
+priv fn State.export(mut s: State, range: Range, format: FileFormat) needs { Zone } {
+    let t = s.texts()
+    let l = s.locale()
+    let period = summarize(s.entries, range, s.settings, s.now)
+    let entries = entries_in(s.entries, range)
+    s.file = match format {
+        .Excel => match try export_xlsx(period, entries, t) {
+            .Ok(bytes) => bytes
+            .Err(_) => {
+                s.fail_export()
+                return
+            }
+        }
+        .Pdf => export_pdf(period, ReportInfo { title: report_title(range, t, l), created: stamp_at(s.now.utc) }, t, l)
+        .Csv => export_csv(entries)
+        .Json => export_json(entries, range, s.moment.ms)
+    }
+    let name = "timekeeper_${iso(range.first)}_${iso(range.last)}.${format.id()}"
+    s.effects.file = "{\"name\":${json_text(name)},\"type\":${json_text(format.content_type())},\"size\":${s.file.len()}}"
+}
+
+priv fn report_title(range: Range, t: Texts, l: Locale) -> str {
+    if range == month_of(range.first) { return fill(t.pdf_title, [l.month(range.first)]) }
+    if range.first == range.last { return fill(t.pdf_title, [l.short_date(range.first)]) }
+    fill(t.pdf_title_range, [l.short_date(range.first), l.short_date(range.last)])
+}
+
+priv fn State.fail_export(mut s: State) {
+    if s.route == .Export { s.form.problem = .Some(.Export) } else { s.problem = .Some(.Export) }
+}
+
+priv fn State.finish_file(mut s: State, name: str, ok: bool, cancelled: bool) {
+    s.file = []
+    if cancelled { return }
+    if !ok {
+        s.fail_export()
+    } else if s.route == .Export {
+        s.form.done = name.clone()
+    } else {
+        s.show_toast(fill(s.texts().exported, [name.clone()]), .None)
+    }
+}

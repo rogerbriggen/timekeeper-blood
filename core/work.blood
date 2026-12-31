@@ -1,0 +1,174 @@
+/// Turns the entries of a day into working time.
+namespace timekeeper
+
+@derive(Copy, Eq, Show)
+pub enum DayState {
+    /// All timestamps are paired, or there are none.
+    Complete
+    /// Today, with an open timestamp that counts until now.
+    Running
+    /// Another day, with an open timestamp that counts as zero.
+    Incomplete
+}
+
+pub struct Day {
+    pub day: i64
+    /// Timestamps which count, in the order of time.
+    pub stamps: Vec<Entry>
+    pub amounts: Vec<Entry>
+    /// They have no influence on anything else.
+    pub inactive: Vec<Entry>
+    /// Minutes of each pair of `stamps`. The last pair may have no second timestamp.
+    pub pairs: Vec<i64>
+    pub worked: i64
+    /// According to the settings, whether or not it is due.
+    pub target: i64
+    /// False for days in the future without entries and for days before the first entry ever recorded.
+    /// Such days do not count towards the target of a period.
+    pub due: bool
+    pub state: DayState
+}
+
+pub fn Day.count(d: Day) -> u64 { d.stamps.len() + d.amounts.len() }
+
+/// Worked minus target, or `.None` if the day is not due.
+pub fn Day.difference(d: Day) -> Option<i64> { if d.due { .Some(d.worked - d.target) } else { .None } }
+
+pub struct Period {
+    pub range: Range
+    /// One item for every day of the period, without gaps.
+    pub days: Vec<Day>
+}
+
+/// Now and the settings, as far as the calculation needs them.
+@derive(Copy)
+pub struct Now {
+    /// Minutes since 1970-01-01, UTC.
+    pub utc: i64
+    /// The local day.
+    pub today: i64
+}
+
+/// The earliest day with an entry which counts.
+pub fn first_day(entries: Vec<Entry>) -> Option<i64> {
+    let first: Option<i64> = .None
+    for e in entries {
+        if !e.inactive && (first is .None || e.day < (first ?? 0)) { first = .Some(e.day) }
+    }
+    first
+}
+
+/// The entries of a period in their usual order.
+pub fn entries_in(entries: Vec<Entry>, range: Range) -> Vec<Entry> {
+    let found: Vec<Entry> = []
+    for e in entries {
+        if e.day >= range.first && e.day <= range.last { found.push(e.clone()) }
+    }
+    found.sort_by { a, b => compare_entries(a, b) }
+    found
+}
+
+pub fn summarize(entries: Vec<Entry>, range: Range, settings: Settings, now: Now) -> Period {
+    let first = first_day(entries)
+    let sorted = entries_in(entries, range)
+    let days: Vec<Day> = []
+    let at: u64 = 0
+    for day in range.first..=range.last {
+        let of_day: Vec<Entry> = []
+        while at < sorted.len() && sorted[at].day == day {
+            of_day.push(sorted[at].clone())
+            at += 1
+        }
+        days.push(summarize_day(day, move of_day, settings, first, now))
+    }
+    Period { range, days }
+}
+
+/// `entries` belong to the day and are sorted.
+priv fn summarize_day(day: i64, move entries: Vec<Entry>, settings: Settings, first: Option<i64>, now: Now) -> Day {
+    let stamps: Vec<Entry> = []
+    let amounts: Vec<Entry> = []
+    let inactive: Vec<Entry> = []
+    let worked: i64 = 0
+    for e in move entries {
+        if e.inactive {
+            inactive.push(e)
+        } else if e.is_stamp() {
+            stamps.push(e)
+        } else {
+            worked += e.amount()
+            amounts.push(e)
+        }
+    }
+
+    let state = DayState.Complete
+    let pairs: Vec<i64> = []
+    let i: u64 = 0
+    while i < stamps.len() {
+        let start = stamps[i].utc()
+        let minutes: i64 = 0
+        if i + 1 < stamps.len() {
+            minutes = stamps[i + 1].utc() - start
+        } else if day == now.today {
+            state = .Running
+            minutes = std.num.max(0, now.utc - start)
+        } else {
+            state = .Incomplete
+        }
+        pairs.push(minutes)
+        worked += minutes
+        i += 2
+    }
+
+    let recorded = stamps.len() + amounts.len() > 0
+    let begun = match first {
+        .Some(f) => day >= f && day <= now.today
+        .None => false
+    }
+    Day {
+        day
+        stamps
+        amounts
+        inactive
+        pairs
+        worked
+        target: settings.target(day)
+        due: recorded || begun
+        state
+    }
+}
+
+pub fn Period.worked(p: Period) -> i64 {
+    let sum: i64 = 0
+    for d in p.days { sum += d.worked }
+    sum
+}
+
+/// Target of the days that are due.
+pub fn Period.due_target(p: Period) -> i64 {
+    let sum: i64 = 0
+    for d in p.days { if d.due { sum += d.target } }
+    sum
+}
+
+/// Target of all days.
+pub fn Period.full_target(p: Period) -> i64 {
+    let sum: i64 = 0
+    for d in p.days { sum += d.target }
+    sum
+}
+
+/// `.None` if no day is due.
+pub fn Period.difference(p: Period) -> Option<i64> {
+    let sum: Option<i64> = .None
+    for d in p.days {
+        if d.due { sum = .Some((sum ?? 0) + d.worked - d.target) }
+    }
+    sum
+}
+
+pub fn Period.inactive_count(p: Period) -> u64 {
+    let sum: u64 = 0
+    for d in p.days { sum += d.inactive.len() }
+    sum
+}

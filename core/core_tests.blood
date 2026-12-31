@@ -1,0 +1,201 @@
+namespace timekeeper
+
+/// Central European Time with the rules since 1996: the clocks change on the last Sunday of March
+/// and October at 01:00 UTC.
+pub layer Zone.Zurich: Zone {
+    fn offset(utc: i64) -> i64 {
+        let day = (utc - ((utc % DAY_MINUTES) + DAY_MINUTES) % DAY_MINUTES) / DAY_MINUTES
+        let year = date_of(day).year
+        let spring = last_sunday(year, 3) * DAY_MINUTES + 60
+        let autumn = last_sunday(year, 10) * DAY_MINUTES + 60
+        if utc >= spring && utc < autumn { 120 } else { 60 }
+    }
+}
+
+priv fn last_sunday(year: i32, month: std.time.Month) -> i64 {
+    let last = std.time.days_from_civil(std.time.Date { year, month, day: 31 })
+    last - (weekday(last).to_i64() + 1) % 7
+}
+
+pub fn d(text: str) -> i64 { parse_day(text) ?? 0 }
+
+/// Thursday, 2026-12-24 14:30 in Zurich.
+pub fn test_now() -> Now { Now { utc: d("2026-12-24") * DAY_MINUTES + 13 * 60 + 30, today: d("2026-12-24") } }
+
+pub fn at(day: str, time: str) -> Entry needs { Zone } {
+    Entry {
+        id: "s-$day-$time"
+        day: d(day)
+        value: .At(resolve_local(d(day), parse_time(time) ?? 0))
+        note: ""
+        inactive: false
+        modified: 1
+    }
+}
+
+pub fn hours(day: str, minutes: i64) -> Entry {
+    Entry { id: "h-$day-$minutes", day: d(day), value: .Amount(minutes), note: "", inactive: false, modified: 1 }
+}
+
+priv fn one_day(day: str, entries: Vec<Entry>) -> Day {
+    let period = summarize(entries, Range { first: d(day), last: d(day) }, Settings.default(), test_now())
+    period.days[0].clone()
+}
+
+test "dates are parsed strictly and only within the limits" {
+    assert parse_day("2026-12-24") == .Some(20811)
+    assert iso(20811) == "2026-12-24"
+    for bad in ["", "2026-02-29", "24.12.2026", "2026-12-24x", "1899-12-31", "2201-01-01", "0002-01-01"] {
+        assert parse_day(bad) == .None
+    }
+}
+
+test "a week runs from Monday to Sunday" {
+    for day in ["2026-12-28", "2027-01-01", "2027-01-03"] {
+        assert week_of(d(day)) == Range { first: d("2026-12-28"), last: d("2027-01-03") }
+        assert week_number(d(day)) == 53
+    }
+    assert week_number(d("2027-01-04")) == 1
+    assert week_number(d("2024-12-30")) == 1
+    assert weekday(d("1969-12-29")) == 0
+}
+
+test "a month covers a leap February" {
+    assert month_of(d("2028-02-10")) == Range { first: d("2028-02-01"), last: d("2028-02-29") }
+    assert add_months(d("2026-01-31"), 1) == d("2026-02-28")
+    assert add_months(d("2026-01-31"), -2) == d("2025-11-30")
+}
+
+test "times are parsed" {
+    assert parse_time("08:15") == .Some(495)
+    assert parse_time("8:15") == .Some(495)
+    assert parse_time("23:59:30") == .Some(1439)
+    for bad in ["", "24:00", "08:60", "8", "08:1", "8:15:00", "08:15:99", "a8:15", "08:15:00:00"] {
+        assert parse_time(bad) == .None
+    }
+}
+
+test "durations are formatted" {
+    assert format_duration(504) == "8:24"
+    assert format_duration(-30) == "-0:30"
+    assert format_signed(65) == "+1:05"
+    assert format_signed(0) == "0:00"
+    assert format_duration(6000) == "100:00"
+}
+
+test "durations are parsed" {
+    let cases: Vec<(str, i64)> = [
+        ("1:30", 90), ("-0:30", -30), ("\u{2212}0:30", -30), ("+1:30", 90), ("1.5", 90), ("1,5", 90),
+        ("8", 480), (" 8h ", 480), ("1h30", 90), ("1h 30m", 90), ("30m", 30), ("-90M", -90), ("8.4", 504),
+        ("0.008", 0), ("0.0084", 1),
+    ]
+    for (text, minutes) in cases {
+        assert parse_duration(text) == .Some(minutes)
+    }
+}
+
+test "invalid durations are rejected" {
+    for bad in [
+        "", "-", "abc", "1:60", "1:5", "--1", "1h 90m", "1.5.5", "1.", "999999999999", "9999999999999999999999999999",
+        "999999999999999999999999999:00", "1:30:00", "h", "1m30",
+    ] {
+        assert parse_duration(bad) == .None
+    }
+}
+
+test "timestamps are paired and hours are added" {
+    provide { Zone.Zurich } {
+        let day = one_day("2026-12-23", [
+            hours("2026-12-23", -30), at("2026-12-23", "17:00"), at("2026-12-23", "08:00"),
+            at("2026-12-23", "13:00"), at("2026-12-23", "12:00"), at("2026-12-24", "07:00"),
+        ])
+        assert day.worked == 450
+        assert day.difference() == .Some(-30)
+        assert day.state == .Complete
+        assert day.pairs == [240, 240]
+        assert day.count() == 5
+        assert day.stamps[0].minute() == 480 && day.stamps[3].minute() == 1020
+    }
+}
+
+test "inactive timestamps are listed but do not count" {
+    provide { Zone.Zurich } {
+        let a = at("2026-12-23", "11:00")
+        a.inactive = true
+        let day = one_day("2026-12-23", [at("2026-12-23", "08:00"), a, at("2026-12-23", "12:00")])
+        assert day.worked == 240
+        assert day.state == .Complete
+        assert day.inactive.len() == 1
+
+        let future = at("2026-12-25", "08:00")
+        future.inactive = true
+        assert !one_day("2026-12-25", [future]).due
+    }
+}
+
+test "equal times are ordered by id" {
+    provide { Zone.Zurich } {
+        let a = at("2026-12-24", "08:00")
+        a.id = "a"
+        let b = at("2026-12-24", "08:00")
+        b.id = "b"
+        assert one_day("2026-12-24", [a.clone(), b.clone()]).stamps[0].id == "a"
+        assert one_day("2026-12-24", [b, a]).stamps[0].id == "a"
+    }
+}
+
+test "an open timestamp runs until now only today" {
+    provide { Zone.Zurich } {
+        let running = one_day("2026-12-24", [at("2026-12-24", "13:00")])
+        assert running.state == .Running
+        assert running.worked == 90
+        assert one_day("2026-12-24", [at("2026-12-24", "23:00")]).worked == 0
+        let past = one_day("2026-12-23", [at("2026-12-23", "08:00")])
+        assert past.state == .Incomplete
+        assert past.worked == 0
+    }
+}
+
+test "elapsed time counts when the clocks change" {
+    provide { Zone.Zurich } {
+        assert one_day("2026-03-29", [at("2026-03-29", "00:00"), at("2026-03-29", "04:00")]).worked == 180
+        assert one_day("2026-10-25", [at("2026-10-25", "00:00"), at("2026-10-25", "04:00")]).worked == 300
+    }
+}
+
+test "local times are resolved when the clocks change" {
+    provide { Zone.Zurich } {
+        let cases: Vec<(str, str, str, i64)> = [
+            ("2026-03-29", "01:30", "01:30", 60)
+            ("2026-03-29", "02:30", "03:30", 120)
+            ("2026-03-29", "03:30", "03:30", 120)
+            ("2026-10-25", "02:30", "02:30", 60)
+            ("2026-10-25", "01:30", "01:30", 120)
+        ]
+        for (day, time, shown, offset) in cases {
+            let stamp = resolve_local(d(day), parse_time(time) ?? 0)
+            assert clock(stamp.minute()) == shown
+            assert stamp.offset == offset
+            assert stamp.day() == d(day)
+        }
+    }
+}
+
+test "only due days count towards the target" {
+    // Monday to Sunday, the first entry is on Tuesday, today is Thursday.
+    let week = week_of(d("2026-12-24"))
+    let entries: Vec<Entry> = [hours("2026-12-22", 480), hours("2026-12-26", 60)]
+    let period = summarize(entries, week, Settings.default(), test_now())
+    let due = [day.due for day in period.days]
+    assert due == [false, true, true, true, false, true, false]
+    assert period.worked() == 540
+    assert period.due_target() == 3 * 480
+    assert period.full_target() == 5 * 480
+    assert period.difference() == .Some(540 - 3 * 480)
+}
+
+test "without any entry no day is due" {
+    let period = summarize([], month_of(d("2026-12-24")), Settings.default(), test_now())
+    assert period.days.len() == 31
+    assert period.difference() == .None
+}

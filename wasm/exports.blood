@@ -1,0 +1,56 @@
+/// The WebAssembly interface. `web/js/app.js` is the other side of it.
+///
+/// An app is a handle; its state stays in the memory of the module between the calls. Results are fetched in
+/// two steps, because only the browser can allocate the buffer: a call returns the length, the next one copies.
+namespace timekeeper_wasm
+
+/// Provided by the browser.
+extern service Browser {
+    /// Minutes which local time is ahead of UTC at a moment given in minutes since 1970-01-01.
+    fn zone_offset(utc: i32) -> i32 = "tk_zone_offset"
+}
+
+layer Zone.Browser: timekeeper.Zone needs { Browser } {
+    fn offset(utc: i64) -> i64 { Browser.zone_offset(utc.to_i32()).to_i64() }
+}
+
+struct App { state: timekeeper.State, output: Vec<u8> }
+
+@export("tk_new")
+pub fn new_app() -> u64 { std.hot.box_new(App { state: timekeeper.State.new(), output: [] }) }
+
+/// Handles an event in JSON and returns the length of the answer, see `tk_output`. `now` is UTC in milliseconds.
+@export("tk_event")
+pub fn event(app: u64, event: [u8], now: i64, random: u64, more_random: u64) -> u32 needs { Browser } {
+    provide { Zone.Browser } {
+        let a = std.hot.box_take<App>(app)
+        a.output = std.bytes.of_str(a.state.handle(event, timekeeper.Moment { ms: now, random, more_random }))
+        let length = a.output.len().to_u32()
+        std.hot.box_put(app, a)
+        length
+    }
+}
+
+/// Copies the answer to the last event, whose length `out` has to have.
+@export("tk_output")
+pub fn output(app: u64, mut out: [u8]) {
+    let a = std.hot.box_take<App>(app)
+    copy(a.output, mut out)
+    std.hot.box_put(app, a)
+}
+
+/// Copies the exported file, whose size `out` has to have.
+@export("tk_file")
+pub fn file(app: u64, mut out: [u8]) {
+    let a = std.hot.box_take<App>(app)
+    copy(a.state.file, mut out)
+    std.hot.box_put(app, a)
+}
+
+priv fn copy(from: [u8], mut to: [u8]) {
+    for i in 0..std.num.min(from.len(), to.len()) { to[i] = from[i] }
+}
+
+/// The entry point of the module; everything else is reached by its exported name.
+@export("tk_root")
+pub fn root() -> u32 { 1 }

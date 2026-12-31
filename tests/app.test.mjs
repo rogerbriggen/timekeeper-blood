@@ -1,0 +1,398 @@
+// Tests of the compiled module. A small stand-in for the browser stores what the app writes.
+//
+//   node --test        after "node build.mjs"; WASM=<file> tests another module
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { inflateRawSync, inflateSync } from 'node:zlib';
+import { createModule } from '../web/js/module.js';
+
+const source = await WebAssembly.compile(readFileSync(process.env.WASM ?? new URL('../dist/timekeeper.wasm', import.meta.url)));
+
+// Zurich: summer time from the last Sunday of March to that of October, at 01:00 UTC.
+function zurich(minutes) {
+    const change = month => {
+        const last = new Date(Date.UTC(new Date(minutes * 60_000).getUTCFullYear(), month, 31, 1));
+        return last.setUTCDate(31 - last.getUTCDay()) / 60_000;
+    };
+    return minutes >= change(2) && minutes < change(9) ? 120 : 60;
+}
+
+class Browser {
+    entries = new Map();
+    settings = null;
+    links = [];
+    hash = '#/';
+    failing = false;
+    now = Date.parse('2026-12-24T14:30:00+01:00');
+    #count = 0n;
+
+    static async open({ languages = 'de-CH', hash = '#/', from } = {}) {
+        const browser = new Browser();
+        if (from) {
+            Object.assign(browser, { entries: from.entries, settings: from.settings, links: from.links, now: from.now });
+            browser.#count = from.#count + 1000n;
+        }
+        browser.module = await createModule(source, {
+            offset: zurich, now: () => browser.now, random: () => [++browser.#count, 7n],
+        });
+        browser.hash = hash;
+        browser.languages = languages;
+        browser.send({ type: 'load', hash, address: 'https://example.org/app/', languages, ...browser.data });
+        return browser;
+    }
+
+    get data() {
+        return { entries: [...this.entries.values()], settings: this.settings, links: this.links };
+    }
+
+    get list() {
+        return [...this.entries.values()];
+    }
+
+    send(event) {
+        const answer = this.module.handle(event);
+        this.answer = answer;
+        this.html = answer.html;
+        if (answer.go) {
+            this.hash = answer.go.hash;
+        }
+        const file = answer.file;
+        if (file) {
+            this.file = { ...file, content: Buffer.from(this.module.file(file.size)) };
+        }
+        if (answer.write) {
+            const ok = !this.failing && this.#write(answer.write);
+            this.send({ type: 'stored', ok, changed: !ok && !this.failing });
+        }
+        if (file) {
+            this.send({ type: 'saved', name: file.name, ok: true, cancelled: false });
+        }
+    }
+
+    #write({ id, expected, entry, settings, links, linksBefore }) {
+        if (settings) {
+            this.settings = settings;
+            return true;
+        }
+        const stored = this.entries.get(id);
+        if ((stored ? Date.parse(stored.modifiedAt) : 0) !== expected
+            || (links && JSON.stringify(linksBefore) !== JSON.stringify(this.links))) {
+            return false;
+        }
+        entry ? this.entries.set(id, entry) : this.entries.delete(id);
+        this.links = links ?? this.links;
+        return true;
+    }
+
+    open(hash) {
+        this.hash = hash;
+        this.send({ type: 'route', hash });
+    }
+
+    // Clicks the element with this action, which has to be on the page.
+    click(action, index = 0) {
+        const found = [...this.html.matchAll(/<button[^>]*data-action='([^']*)'[^>]*>/g)].filter(m => m[1] === action)[index];
+        assert.ok(found, `${action} is not on the page`);
+        this.send({ type: 'action', name: action, arg: /data-arg='([^']*)'/.exec(found[0])?.[1] ?? '' });
+    }
+
+    submit(fields) {
+        this.send({ type: 'action', name: /data-submit='([^']*)'/.exec(this.html)[1], fields });
+    }
+
+    change(name, value) {
+        this.send({ type: 'change', name, value });
+    }
+
+    wait(minutes) {
+        this.now += minutes * 60_000;
+        this.send({ type: 'tick' });
+    }
+
+    get text() {
+        return this.html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+    }
+}
+
+test('stamping in and out gives the working time, and undo takes it back', async () => {
+    const b = await Browser.open();
+    assert.match(b.html, /Donnerstag, 24\. Dezember 2026/);
+    assert.equal(b.answer.lang, 'de-CH');
+    b.click('stamp');
+    assert.equal(b.list[0].timestamp, '2026-12-24T14:30:00+01:00');
+    assert.match(b.list[0].id, /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    b.wait(90);
+    assert.match(b.html, /<dd class='worked'>1:30/);
+    b.click('stamp');
+    assert.match(b.html, /<span class='slice'>1:30/);
+    b.click('toast-undo');
+    assert.equal(b.entries.size, 1);
+    b.send({ type: 'stored', ok: true });
+    assert.equal(b.entries.size, 1);
+});
+
+test('nothing is shown as recorded unless it is stored', async () => {
+    const b = await Browser.open({ languages: 'en-US' });
+    b.failing = true;
+    b.click('stamp');
+    assert.match(b.html, /role='alert'/);
+    assert.match(b.html, /No entries/i);
+    b.failing = false;
+    b.click('stamp');
+    assert.doesNotMatch(b.html, /role='alert'/);
+    assert.match(b.html, /2:30 PM/);
+});
+
+test('an entry is added, edited, deleted and restored in the dialog', async () => {
+    const b = await Browser.open();
+    b.click('add-timestamp');
+    b.submit({ date: '2026-12-24', time: '', note: '' });
+    assert.match(b.html, /<dialog[\s\S]*role='alert'/);
+    b.submit({ date: '2026-12-24', time: '08:15', note: ' <b>\'"&  ' });
+    assert.doesNotMatch(b.html, /<dialog|<b>/);
+    assert.match(b.html, /&lt;b&gt;&#39;&quot;&amp;/);
+
+    b.click('edit');
+    b.now += 1000;
+    b.submit({ date: '2026-12-23', time: '09:00', note: 'x' });
+    assert.equal(b.list[0].timestamp, '2026-12-23T09:00:00+01:00');
+    assert.match(b.html, /23\.12\.2026/);
+
+    b.open('#/day/2026-12-23');
+    b.click('edit');
+    b.click('dialog-delete');
+    assert.equal(b.entries.size, 0);
+    b.click('toast-undo');
+    assert.equal(b.list[0].note, 'x');
+});
+
+test('hours can be added and subtracted', async () => {
+    const b = await Browser.open();
+    b.click('add-hours');
+    b.submit({ date: '2026-12-24', duration: '1h 30m', sign: 'minus', note: '' });
+    assert.equal(b.list[0].durationMinutes, -90);
+    assert.match(b.html, /<dd class='worked'>-1:30/);
+    for (const duration of ['', '0', '25', 'abc']) {
+        b.click('add-hours');
+        b.submit({ date: '2026-12-24', duration, sign: 'plus', note: '' });
+        assert.match(b.html, /role='alert'/);
+        b.click('dialog-close');
+    }
+    assert.equal(b.entries.size, 1);
+});
+
+test('a change in another window is neither overwritten nor lost', async () => {
+    const a = await Browser.open();
+    a.click('stamp');
+    const b = await Browser.open({ from: a });
+    a.click('edit');
+    b.wait(1);
+    b.click('edit');
+    b.submit({ date: '2026-12-24', time: '14:30', note: 'from b' });
+    a.submit({ date: '2026-12-24', time: '14:00', note: '' });
+    assert.match(a.html, /anderen Fenster/);
+    assert.equal(a.list[0].note, 'from b');
+
+    a.send({ type: 'data', ...a.data });
+    a.submit({ date: '2026-12-24', time: '14:00', note: '' });
+    assert.deepEqual([a.list[0].note, a.list[0].timestamp], ['from b', '2026-12-24T14:00:00+01:00']);
+});
+
+test('links add two timestamps and then ask', async () => {
+    let b = await Browser.open({ hash: '#/add?time=08:15&note=a%20b' });
+    assert.equal(b.list[0].timestamp, '2026-12-24T08:15:00+01:00');
+    assert.equal(b.list[0].note, 'a b');
+    assert.equal(b.hash, '#/');
+    b = await Browser.open({ from: b, hash: '#/add' });
+    b = await Browser.open({ from: b, hash: '#/add?date=2026-12-01&time=07:00&inactive=true' });
+    assert.equal(b.entries.size, 2);
+    assert.match(b.html, /data-action='confirm'/);
+    assert.match(b.hash, /confirm=true$/);
+    b.click('confirm');
+    assert.equal(b.entries.size, 3);
+    assert.equal(b.hash, '#/day/2026-12-01');
+    b.now += 16 * 60_000;
+    b = await Browser.open({ from: b, hash: '#/add' });
+    assert.equal(b.entries.size, 4);
+});
+
+test('a link which asks already, or which is wrong, adds nothing', async () => {
+    for (const query of ['confirm=true', 'date=2026-12-24', 'time=25:00', 'date=x&time=08:00', 'inactive=maybe', 'note=%ff', 'tim%zz=1',
+        `note=${'x'.repeat(501)}`]) {
+        const b = await Browser.open({ hash: `#/add?${query}` });
+        assert.equal(b.entries.size, 0, query);
+    }
+});
+
+test('an inactive timestamp counts once it is activated', async () => {
+    const b = await Browser.open({ hash: '#/add?time=08:00&inactive=true' });
+    assert.match(b.html, /<dd class='worked'>0:00/);
+    b.click('activate');
+    assert.equal(b.list[0].isInactive, false);
+    assert.match(b.html, /<dd class='worked'>6:30/);
+    b.click('toast-undo');
+    assert.equal(b.list[0].isInactive, true);
+});
+
+test('week, month and unknown pages', async () => {
+    const b = await Browser.open();
+    b.click('stamp');
+    b.wait(60);
+    b.open('#/week/2026-12-24');
+    assert.match(b.text, /52.*21\.12\.2026.*27\.12\.2026/);
+    assert.equal(b.html.match(/<tr class/g).length, 7);
+    b.open('#/month/2026-12-24');
+    assert.match(b.html, /<h1 tabindex='-1'>Dezember 2026/);
+    assert.equal(b.html.match(/<tr class/g).length, 31);
+    b.open('#/month/2027-01-31');
+    assert.match(b.html, /class='button icon next' href='#\/month\/2027-02-28'/);
+    b.change('jump', '0002-01-01');
+    assert.equal(b.hash, '#/month/2027-01-31');
+    b.change('jump', '2026-02-03');
+    assert.equal(b.hash, '#/month/2026-02-03');
+    b.open('#/nowhere');
+    assert.match(b.html, /<h1/);
+});
+
+test('settings are stored and used', async () => {
+    let b = await Browser.open({ hash: '#/settings' });
+    b.change('workday', '8.4');
+    assert.match(b.html, /value='8:24' data-change='workday'/);
+    b.change('workday', 'x');
+    assert.match(b.html, /aria-invalid='true'/);
+    b.click('workday', 3);
+    b.change('language', 'en');
+    assert.equal(b.answer.lang, 'en-GB');
+    assert.deepEqual(b.settings, {
+        work: { workdayMinutes: 504, workdays: ['Monday', 'Tuesday', 'Wednesday', 'Friday'] }, language: 'en',
+    });
+    b = await Browser.open({ from: b });
+    assert.match(b.html, /<dd class='target'>0:00/);
+    b.open('#/day/2026-12-23');
+    assert.match(b.html, /<dd class='target'>8:24/);
+});
+
+test('damaged data in the storage is left out', async () => {
+    const b = await Browser.open();
+    const good = { id: 'a', kind: 'Duration', date: '2026-12-24', timestamp: null, durationMinutes: 60, note: null, modifiedAt: '2026-12-24T08:00:00.000+00:00', isInactive: false };
+    b.send({
+        type: 'data', settings: { work: 5 }, links: 'x',
+        entries: [null, 7, { id: 'x' }, { ...good, id: 'b', durationMinutes: 'x' }, { ...good, id: 'c', durationMinutes: 99999 }, good],
+    });
+    assert.equal(b.html.match(/<li/g).length, 1);
+    assert.match(b.html, /<dd class='worked'>1:00/);
+});
+
+// --- Export ---
+
+async function withData() {
+    const b = await Browser.open();
+    for (const [time, note] of [['08:00', '=1+1'], ['12:00', 'Zürich; "x"'], ['13:00', ''], ['17:30', 'Ω Łódź (a\\b)']]) {
+        b.click('add-timestamp');
+        b.submit({ date: '2026-12-23', time, note });
+    }
+    b.click('add-hours');
+    b.submit({ date: '2026-12-22', duration: '0:45', sign: 'minus', note: 'a < b & c' });
+    return b;
+}
+
+function exportAs(b, format) {
+    b.open('#/export');
+    b.change('format', format);
+    b.submit({});
+    assert.match(b.html, /class='success'/);
+    assert.equal(b.file.name, `timekeeper_2026-12-01_2026-12-31.${format}`);
+    return b.file.content;
+}
+
+test('CSV', async () => {
+    const text = exportAs(await withData(), 'csv').toString('utf8');
+    const lines = text.split('\r\n');
+    assert.equal(lines[0], '\ufeffid;kind;date;time;utcOffset;durationMinutes;note;modifiedAt;inactive');
+    assert.match(lines[1], /;Duration;2026-12-22;;;-45;a < b & c;2026-12-24T13:30:00\.000Z;false$/);
+    assert.match(lines[2], /;Timestamp;2026-12-23;08:00;\+01:00;;'=1\+1;/);
+    assert.match(lines[3], /;"Zürich; ""x""";/);
+    assert.equal(lines.length, 7);
+});
+
+test('JSON', async () => {
+    const b = await withData();
+    const data = JSON.parse(exportAs(b, 'json').toString('utf8'));
+    assert.deepEqual([data.formatVersion, data.from, data.to, data.entries.length], [1, '2026-12-01', '2026-12-31', 5]);
+    assert.deepEqual(data.entries[1], b.list.find(e => e.id === data.entries[1].id));
+});
+
+// Reads the files of a ZIP archive through its central directory.
+function unzip(content) {
+    const files = {};
+    let at = content.readUInt32LE(content.lastIndexOf('PK\x05\x06', undefined, 'latin1') + 16);
+    while (content.readUInt32LE(at) === 0x02014b50) {
+        const [size, , nameLength, extra, comment] = [20, 24, 28, 30, 32].map(o => o < 28 ? content.readUInt32LE(at + o) : content.readUInt16LE(at + o));
+        const local = content.readUInt32LE(at + 42);
+        const start = local + 30 + content.readUInt16LE(local + 26) + content.readUInt16LE(local + 28);
+        const raw = content.subarray(start, start + size);
+        files[content.toString('utf8', at + 46, at + 46 + nameLength)] = (content.readUInt16LE(at + 10) ? inflateRawSync(raw) : raw).toString('utf8');
+        at += 46 + nameLength + extra + comment;
+    }
+    return files;
+}
+
+test('Excel', async () => {
+    const files = unzip(exportAs(await withData(), 'xlsx'));
+    assert.deepEqual(Object.keys(files).sort(), [
+        '[Content_Types].xml', '_rels/.rels', 'xl/_rels/workbook.xml.rels', 'xl/styles.xml', 'xl/workbook.xml',
+        'xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml',
+    ]);
+    const days = files['xl/worksheets/sheet1.xml'];
+    assert.match(days, /<c r="A24" s="2"><v>46379\.0<\/v><\/c><c r="B24" s="3"><v>46379\.0<\/v><\/c><c r="C24" s="4"><v>8\.5<\/v>/);
+    assert.match(days, /<f>SUM\(C2:C32\)<\/f><v>7\.75<\/v>/);
+    assert.match(days, /<autoFilter ref="A1:I32"\/>/);
+    assert.match(files['xl/worksheets/sheet2.xml'], /a &lt; b &amp; c/);
+    assert.match(files['xl/workbook.xml'], /!\$A\$1:\$I\$32</);
+});
+
+test('PDF', async () => {
+    const b = await withData();
+    b.open('#/month/2026-12-24');
+    b.click('month-pdf');
+    const pdf = b.file.content;
+    const text = pdf.toString('latin1');
+    assert.match(text, /^%PDF-1\.7\n/);
+    const table = Number(/startxref\n(\d+)\n%%EOF\n$/.exec(text)[1]);
+    assert.ok(text.startsWith('xref\n', table));
+    [...text.slice(table).matchAll(/^(\d{10}) 00000 n/gm)].forEach((entry, i) =>
+        assert.ok(text.startsWith(`${i + 1} 0 obj\n`, Number(entry[1]))));
+    const pages = [...text.matchAll(/\/Length (\d+) \/Filter \/FlateDecode >>\nstream\n/g)].map(m =>
+        inflateSync(pdf.subarray(m.index + m[0].length, m.index + m[0].length + Number(m[1]))).toString('latin1'));
+    assert.ok(pages.length >= 1);
+    assert.ok(pages[0].includes('08:00\x9612:00') && pages[0].includes('Z\xfcrich;'));
+    assert.ok(pages.join('').includes('? L\xf3dz \\(a\\\\b\\)'));
+    assert.match(b.html, /class='toast'/);
+});
+
+test('ten years with many entries are exported and shown in time', async () => {
+    const b = await Browser.open();
+    const entries = [];
+    for (let day = 0; day < 3650; day++) {
+        const date = new Date(Date.UTC(2017, 0, 1 + day)).toISOString().slice(0, 10);
+        for (const hour of ['08', '12', '13', '17']) {
+            entries.push({ id: `${date}-${hour}`, kind: 'Timestamp', date, timestamp: `${date}T${hour}:00:00+01:00`, durationMinutes: null, note: 'work', modifiedAt: `${date}T18:00:00.000+00:00`, isInactive: false });
+        }
+    }
+    b.send({ type: 'data', entries, settings: null, links: [] });
+    b.open('#/export');
+    b.change('from', '2017-01-01');
+    b.change('to', '2026-12-31');
+    for (const format of ['xlsx', 'pdf', 'csv', 'json']) {
+        b.change('format', format);
+        const start = performance.now();
+        b.submit({});
+        assert.match(b.html, /class='success'/, format);
+        assert.ok(performance.now() - start < 20_000, format);
+    }
+    const start = performance.now();
+    b.send({ type: 'tick' });
+    assert.ok(performance.now() - start < 1000);
+});

@@ -1,0 +1,497 @@
+/// Every text of the app in both languages. A missing one does not compile. {0}, {1} and {2} are
+/// placeholders for `fill`.
+namespace timekeeper
+
+@derive(Copy, Eq, Show)
+pub enum Language { German, English }
+
+pub struct Texts {
+    pub activate: str
+    pub activate_at: str
+    pub activated: str
+    pub activate_hint: str
+    pub activate_timestamp: str
+    pub add_confirm: str
+    pub add_date_without_time: str
+    pub add_hours: str
+    pub adding: str
+    pub add_invalid_date: str
+    pub add_invalid_inactive: str
+    pub add_invalid_time: str
+    pub add_link_limit: str
+    pub add_link_parameters: str
+    pub add_link_text: str
+    pub add_note_too_long: str
+    pub add_timestamp: str
+    pub add_unreadable: str
+    pub cancel: str
+    pub close: str
+    pub copied: str
+    pub copy_failed: str
+    pub copy_link: str
+    pub date: str
+    pub delete: str
+    pub difference: str
+    pub difference_short: str
+    pub due_hint: str
+    pub duration: str
+    pub duration_hint: str
+    pub duration_sign: str
+    pub edit_hint: str
+    pub edit_hours: str
+    pub edit_timestamp: str
+    pub entries: str
+    pub entry_deleted: str
+    pub error_changed: str
+    pub error_date: str
+    pub error_duration: str
+    pub error_export: str
+    pub error_gone: str
+    pub error_range: str
+    pub error_save: str
+    pub error_time: str
+    pub error_workday: str
+    pub example_note: str
+    pub export_button: str
+    pub exported: str
+    pub file_format: str
+    pub range_first: str
+    pub go_to_today: str
+    pub hours: str
+    pub stamp_in: str
+    pub inactive: str
+    pub inactive_count: str
+    pub inactive_hint: str
+    pub inactive_link_text: str
+    pub insert_colon: str
+    pub ios_storage_hint: str
+    pub jump_to_date: str
+    pub kind_duration: str
+    pub kind_inactive: str
+    pub kind_timestamp: str
+    pub language: str
+    pub language_auto: str
+    pub links: str
+    pub local_data: str
+    pub main_navigation: str
+    pub month_as_pdf: str
+    pub month_total: str
+    pub nav_export: str
+    pub nav_settings: str
+    pub nav_time: str
+    pub next_day: str
+    pub next_month: str
+    pub next_week: str
+    pub next_in: str
+    pub next_out: str
+    pub no_difference: str
+    pub no_entries: str
+    pub note: str
+    pub not_found: str
+    pub nothing_added: str
+    pub out: str
+    pub pdf_created: str
+    pub pdf_inactive_omitted: str
+    pub pdf_page: str
+    pub pdf_times: str
+    pub pdf_title: str
+    pub pdf_title_range: str
+    pub preset_last_month: str
+    pub presets: str
+    pub preset_this_month: str
+    pub preset_this_week: str
+    pub preset_this_year: str
+    pub previous_day: str
+    pub previous_month: str
+    pub previous_week: str
+    pub reload: str
+    pub running_since: str
+    pub save: str
+    pub saved_automatically: str
+    pub saved_on_day: str
+    pub sign_add: str
+    pub sign_subtract: str
+    pub stamped: str
+    pub stamped_inactive: str
+    pub stamped_inactive_on_day: str
+    pub stamped_on_day: str
+    pub stamped_today: str
+    pub stamp_now: str
+    pub stamps_to_today: str
+    pub state: str
+    pub state_complete: str
+    pub state_incomplete: str
+    pub state_incomplete_hint: str
+    pub state_running: str
+    pub state_running_hint: str
+    pub summary: str
+    pub target: str
+    pub time: str
+    pub range_last: str
+    pub today: str
+    pub total: str
+    pub undo: str
+    pub update_available: str
+    pub view_title: str
+    pub view_day: str
+    pub view_month: str
+    pub view_week: str
+    pub week_number: str
+    pub week_title: str
+    pub week_total: str
+    pub workday_length: str
+    pub workdays: str
+    pub worked: str
+    pub work_time: str
+    pub xlsx_days_sheet: str
+    pub xlsx_difference: str
+    pub xlsx_difference_text: str
+    pub xlsx_duration: str
+    pub xlsx_end: str
+    pub xlsx_entries_sheet: str
+    pub xlsx_id: str
+    pub xlsx_kind: str
+    pub xlsx_start: str
+    pub xlsx_target: str
+    pub xlsx_weekday: str
+    pub xlsx_worked: str
+}
+
+pub fn Texts.of(language: Language) -> Texts {
+    match language {
+        .German => german()
+        .English => english()
+    }
+}
+
+/// Replaces {0}, {1} and so on. The values themselves are never searched for placeholders.
+pub fn fill(text: str, values: [str]) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let replaced = false
+        if at + 2 < text.len() && text.byte(at) == '{' && text.byte(at + 2) == '}' {
+            let index = text.byte(at + 1)
+            if index >= '0' && (index - '0').to_u64() < values.len() {
+                out.push(values[(index - '0').to_u64()])
+                at += 3
+                replaced = true
+            }
+        }
+        if !replaced {
+            let next = at + 1
+            while next < text.len() && text.byte(next) != '{' { next += 1 }
+            out.push(text[at..next])
+            at = next
+        }
+    }
+    out
+}
+
+priv fn english() -> Texts {
+    Texts {
+        activate: "Activate"
+        activate_at: "Activate timestamp {0}"
+        activated: "Timestamp {0} activated."
+        activate_hint: "This timestamp does not count yet. Saving activates it with the time entered here."
+        activate_timestamp: "Activate timestamp"
+        add_confirm: "A link wants to add this timestamp. Do you want to add it?"
+        add_date_without_time: "A date needs a time as well."
+        add_hours: "Add hours"
+        adding: "Adding timestamp …"
+        add_invalid_date: "The date in the link is invalid. Expected: yyyy-MM-dd."
+        add_invalid_inactive: "The value of inactive in the link is invalid. Expected: true or false."
+        add_invalid_time: "The time in the link is invalid. Expected: HH:mm."
+        add_link_limit: "Links add at most {0} timestamps within {1} minutes without asking. After that, the app asks for each one."
+        add_link_parameters: "A specific time and a note can be given:"
+        add_link_text: "This link adds a timestamp for the current time:"
+        add_note_too_long: "The note in the link is too long."
+        add_timestamp: "Add timestamp"
+        add_unreadable: "The link cannot be read."
+        cancel: "Cancel"
+        close: "Close"
+        copied: "Link copied."
+        copy_failed: "Copying is not possible here. Select the link and copy it."
+        copy_link: "Copy link"
+        date: "Date"
+        delete: "Delete"
+        difference: "Difference"
+        difference_short: "Diff."
+        due_hint: "The target counts only days which are due (up to today). Whole period: {0}"
+        duration: "Duration"
+        duration_hint: "For example 1:30 or 1.5"
+        duration_sign: "Add or subtract"
+        edit_hint: "(edit)"
+        edit_hours: "Edit hours"
+        edit_timestamp: "Edit timestamp"
+        entries: "Entries"
+        entry_deleted: "Entry deleted."
+        error_changed: "This entry was changed in another window. Please check it and try again."
+        error_date: "Please enter a valid date."
+        error_duration: "Please enter a duration between 0:01 and 24:00, for example 1:30 or 1.5."
+        error_export: "The export failed."
+        error_gone: "This entry no longer exists."
+        error_range: "The end date must not be before the start date, and the range must not exceed 10 years."
+        error_save: "Saving failed. Please try again."
+        error_time: "Please enter a valid time."
+        error_workday: "Please enter a length between 0:01 and 24:00, for example 8:24."
+        example_note: "Text"
+        export_button: "Export"
+        exported: "Created {0}."
+        file_format: "Format"
+        range_first: "From"
+        go_to_today: "Go to today"
+        hours: "Hours"
+        stamp_in: "In"
+        inactive: "Inactive"
+        inactive_count: "{0} inactive"
+        inactive_hint: "Inactive timestamps do not count until you activate them."
+        inactive_link_text: "For automations such as geofencing, whose time is only a guide, add an inactive timestamp. It does not count until you activate it:"
+        insert_colon: "Insert colon"
+        ios_storage_hint: "On iPhone and iPad a link opens Safari, whose storage is separate from the installed app. To use links there, open the app in Safari instead of installing it."
+        jump_to_date: "Jump to date"
+        kind_duration: "Duration"
+        kind_inactive: "Timestamp (inactive)"
+        kind_timestamp: "Timestamp"
+        language: "Language"
+        language_auto: "Automatic"
+        links: "Links"
+        local_data: "All entries are stored only on this device. Export them regularly if you need a backup."
+        main_navigation: "Main navigation"
+        month_as_pdf: "Month as PDF"
+        month_total: "Month total"
+        nav_export: "Export"
+        nav_settings: "Settings"
+        nav_time: "Time"
+        next_day: "Next day"
+        next_month: "Next month"
+        next_week: "Next week"
+        next_in: "next: In"
+        next_out: "next: Out"
+        no_difference: "no difference yet"
+        no_entries: "No entries."
+        note: "Note"
+        not_found: "Page not found"
+        nothing_added: "Nothing was added."
+        out: "Out"
+        pdf_created: "Created on {0}"
+        pdf_inactive_omitted: "Inactive timestamps not included: {0}"
+        pdf_page: "Page {0} of {1}"
+        pdf_times: "Times"
+        pdf_title: "Working time {0}"
+        pdf_title_range: "Working time {0} – {1}"
+        preset_last_month: "Last month"
+        presets: "Quick selection"
+        preset_this_month: "This month"
+        preset_this_week: "This week"
+        preset_this_year: "This year"
+        previous_day: "Previous day"
+        previous_month: "Previous month"
+        previous_week: "Previous week"
+        reload: "Reload"
+        running_since: "Running: {0}"
+        save: "Save"
+        saved_automatically: "Changes are saved automatically."
+        saved_on_day: "Saved on {0}."
+        sign_add: "Add"
+        sign_subtract: "Subtract"
+        stamped: "Timestamp {0} added."
+        stamped_inactive: "Inactive timestamp {0} added."
+        stamped_inactive_on_day: "Inactive timestamp added: {0} {1}."
+        stamped_on_day: "Timestamp added: {0} {1}."
+        stamped_today: "Timestamp {0} added to today."
+        stamp_now: "Stamp now"
+        stamps_to_today: "You are viewing another day. The button adds to today ({0})."
+        state: "State"
+        state_complete: "Complete"
+        state_incomplete: "Incomplete"
+        state_incomplete_hint: "the last timestamp has no partner and counts as zero. Add the missing time."
+        state_running: "Running"
+        state_running_hint: "the time counts until now."
+        summary: "Summary"
+        target: "Target"
+        time: "Time"
+        range_last: "To"
+        today: "Today"
+        total: "Total"
+        undo: "Undo"
+        update_available: "Update available"
+        view_title: "View"
+        view_day: "Day"
+        view_month: "Month"
+        view_week: "Week"
+        week_number: "Week {0}"
+        week_title: "Week {0}: {1} – {2}"
+        week_total: "Week total"
+        workday_length: "Length of a workday (h:mm)"
+        workdays: "Workdays"
+        worked: "Worked"
+        work_time: "Working time"
+        xlsx_days_sheet: "Days"
+        xlsx_difference: "Difference (h)"
+        xlsx_difference_text: "Difference (h:mm)"
+        xlsx_duration: "Duration (h)"
+        xlsx_end: "End"
+        xlsx_entries_sheet: "Entries"
+        xlsx_id: "ID"
+        xlsx_kind: "Kind"
+        xlsx_start: "Start"
+        xlsx_target: "Target (h)"
+        xlsx_weekday: "Weekday"
+        xlsx_worked: "Worked (h)"
+    }
+}
+
+priv fn german() -> Texts {
+    Texts {
+        activate: "Aktivieren"
+        activate_at: "Aktivieren: Zeitstempel {0}"
+        activated: "Zeitstempel {0} aktiviert."
+        activate_hint: "Dieser Zeitstempel zählt noch nicht. Beim Speichern wird er mit der hier eingetragenen Zeit aktiviert."
+        activate_timestamp: "Zeitstempel aktivieren"
+        add_confirm: "Ein Link möchte diesen Zeitstempel erfassen. Möchtest du ihn hinzufügen?"
+        add_date_without_time: "Zu einem Datum gehört auch eine Zeit."
+        add_hours: "Stunden erfassen"
+        adding: "Zeitstempel wird erfasst …"
+        add_invalid_date: "Das Datum im Link ist ungültig. Erwartet: yyyy-MM-dd."
+        add_invalid_inactive: "Der Wert von inactive im Link ist ungültig. Erwartet: true oder false."
+        add_invalid_time: "Die Zeit im Link ist ungültig. Erwartet: HH:mm."
+        add_link_limit: "Links erfassen höchstens {0} Zeitstempel innerhalb von {1} Minuten ohne Rückfrage. Danach fragt die App jedes Mal nach."
+        add_link_parameters: "Eine bestimmte Zeit und eine Notiz sind möglich:"
+        add_link_text: "Dieser Link erfasst einen Zeitstempel zur aktuellen Zeit:"
+        add_note_too_long: "Die Notiz im Link ist zu lang."
+        add_timestamp: "Zeitstempel erfassen"
+        add_unreadable: "Der Link kann nicht gelesen werden."
+        cancel: "Abbrechen"
+        close: "Schliessen"
+        copied: "Link kopiert."
+        copy_failed: "Kopieren ist hier nicht möglich. Markiere den Link und kopiere ihn."
+        copy_link: "Link kopieren"
+        date: "Datum"
+        delete: "Löschen"
+        difference: "Differenz"
+        difference_short: "Diff."
+        due_hint: "Das Soll zählt nur fällige Tage (bis heute). Ganzer Zeitraum: {0}"
+        duration: "Dauer"
+        duration_hint: "Zum Beispiel 1:30 oder 1,5"
+        duration_sign: "Addieren oder abziehen"
+        edit_hint: "(bearbeiten)"
+        edit_hours: "Stunden bearbeiten"
+        edit_timestamp: "Zeitstempel bearbeiten"
+        entries: "Einträge"
+        entry_deleted: "Eintrag gelöscht."
+        error_changed: "Dieser Eintrag wurde in einem anderen Fenster geändert. Bitte prüfe ihn und versuche es erneut."
+        error_date: "Bitte gib ein gültiges Datum ein."
+        error_duration: "Bitte gib eine Dauer zwischen 0:01 und 24:00 ein, zum Beispiel 1:30 oder 1,5."
+        error_export: "Der Export ist fehlgeschlagen."
+        error_gone: "Dieser Eintrag existiert nicht mehr."
+        error_range: "Das Enddatum darf nicht vor dem Startdatum liegen, und der Zeitraum darf höchstens 10 Jahre umfassen."
+        error_save: "Speichern fehlgeschlagen. Bitte versuche es erneut."
+        error_time: "Bitte gib eine gültige Zeit ein."
+        error_workday: "Bitte gib eine Länge zwischen 0:01 und 24:00 ein, zum Beispiel 8:24."
+        example_note: "Text"
+        export_button: "Exportieren"
+        exported: "{0} wurde erstellt."
+        file_format: "Format"
+        range_first: "Von"
+        go_to_today: "Zu heute"
+        hours: "Stunden"
+        stamp_in: "Ein"
+        inactive: "Inaktiv"
+        inactive_count: "{0} inaktiv"
+        inactive_hint: "Inaktive Zeitstempel zählen erst, wenn du sie aktivierst."
+        inactive_link_text: "Für Automationen wie Geofencing, deren Zeit nur der Orientierung dient, erfasst du einen inaktiven Zeitstempel. Er zählt erst, wenn du ihn aktivierst:"
+        insert_colon: "Doppelpunkt einfügen"
+        ios_storage_hint: "Auf iPhone und iPad öffnet ein Link Safari, dessen Speicher von der installierten App getrennt ist. Wenn du dort Links verwenden willst, öffne die App in Safari, statt sie zu installieren."
+        jump_to_date: "Zu Datum springen"
+        kind_duration: "Dauer"
+        kind_inactive: "Zeitstempel (inaktiv)"
+        kind_timestamp: "Zeitstempel"
+        language: "Sprache"
+        language_auto: "Automatisch"
+        links: "Links"
+        local_data: "Alle Einträge sind nur auf diesem Gerät gespeichert. Exportiere sie regelmässig, wenn du eine Sicherung brauchst."
+        main_navigation: "Hauptnavigation"
+        month_as_pdf: "Monat als PDF"
+        month_total: "Monatstotal"
+        nav_export: "Export"
+        nav_settings: "Einstellungen"
+        nav_time: "Zeit"
+        next_day: "Nächster Tag"
+        next_month: "Nächster Monat"
+        next_week: "Nächste Woche"
+        next_in: "nächster: Ein"
+        next_out: "nächster: Aus"
+        no_difference: "noch keine Differenz"
+        no_entries: "Keine Einträge."
+        note: "Notiz"
+        not_found: "Seite nicht gefunden"
+        nothing_added: "Es wurde nichts erfasst."
+        out: "Aus"
+        pdf_created: "Erstellt am {0}"
+        pdf_inactive_omitted: "Nicht enthaltene inaktive Zeitstempel: {0}"
+        pdf_page: "Seite {0} von {1}"
+        pdf_times: "Zeiten"
+        pdf_title: "Arbeitszeit {0}"
+        pdf_title_range: "Arbeitszeit {0} – {1}"
+        preset_last_month: "Letzter Monat"
+        presets: "Schnellauswahl"
+        preset_this_month: "Dieser Monat"
+        preset_this_week: "Diese Woche"
+        preset_this_year: "Dieses Jahr"
+        previous_day: "Vorheriger Tag"
+        previous_month: "Vorheriger Monat"
+        previous_week: "Vorherige Woche"
+        reload: "Neu laden"
+        running_since: "Läuft: {0}"
+        save: "Speichern"
+        saved_automatically: "Änderungen werden automatisch gespeichert."
+        saved_on_day: "Gespeichert am {0}."
+        sign_add: "Addieren"
+        sign_subtract: "Abziehen"
+        stamped: "Zeitstempel {0} erfasst."
+        stamped_inactive: "Inaktiver Zeitstempel {0} erfasst."
+        stamped_inactive_on_day: "Inaktiver Zeitstempel erfasst: {0} {1}."
+        stamped_on_day: "Zeitstempel erfasst: {0} {1}."
+        stamped_today: "Zeitstempel {0} für heute erfasst."
+        stamp_now: "Jetzt stempeln"
+        stamps_to_today: "Du siehst einen anderen Tag. Der Button erfasst für heute ({0})."
+        state: "Status"
+        state_complete: "Vollständig"
+        state_incomplete: "Unvollständig"
+        state_incomplete_hint: "dem letzten Zeitstempel fehlt das Gegenstück, er zählt als null. Ergänze die fehlende Zeit."
+        state_running: "Läuft"
+        state_running_hint: "die Zeit zählt bis jetzt."
+        summary: "Übersicht"
+        target: "Soll"
+        time: "Zeit"
+        range_last: "Bis"
+        today: "Heute"
+        total: "Total"
+        undo: "Rückgängig"
+        update_available: "Update verfügbar"
+        view_title: "Ansicht"
+        view_day: "Tag"
+        view_month: "Monat"
+        view_week: "Woche"
+        week_number: "KW {0}"
+        week_title: "KW {0}: {1} – {2}"
+        week_total: "Wochentotal"
+        workday_length: "Länge eines Arbeitstags (h:mm)"
+        workdays: "Arbeitstage"
+        worked: "Gearbeitet"
+        work_time: "Arbeitszeit"
+        xlsx_days_sheet: "Tage"
+        xlsx_difference: "Differenz (h)"
+        xlsx_difference_text: "Differenz (h:mm)"
+        xlsx_duration: "Dauer (h)"
+        xlsx_end: "Ende"
+        xlsx_entries_sheet: "Einträge"
+        xlsx_id: "ID"
+        xlsx_kind: "Art"
+        xlsx_start: "Beginn"
+        xlsx_target: "Soll (h)"
+        xlsx_weekday: "Wochentag"
+        xlsx_worked: "Gearbeitet (h)"
+    }
+}

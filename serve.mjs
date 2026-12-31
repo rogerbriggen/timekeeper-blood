@@ -7,7 +7,7 @@ import { extname, join, normalize } from 'node:path';
 const root = join(import.meta.dirname, 'dist');
 const port = Number(process.argv[2] ?? 8080);
 const types = {
-    '.css': 'text/css', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.png': 'image/png',
+    '.css': 'text/css', '.html': 'text/html; charset=utf-8', '.jpg': 'image/jpeg', '.js': 'text/javascript', '.mp4': 'video/mp4', '.png': 'image/png',
     '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.webmanifest': 'application/manifest+json',
 };
 

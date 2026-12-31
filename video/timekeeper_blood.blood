@@ -1,4 +1,4 @@
-/// timekeeper-blood in 24 seconds. A drop starts the clock, then the app shows what it does.
+/// timekeeper-blood in 30 seconds. A drop starts the clock, then the app shows what it does.
 /// Stage coordinates: 960 x 540 points, 120 BPM.
 ///
 /// To render it, copy this file to src/examples/flagship/ and screenshots/ to target/tk/ in a
@@ -27,10 +27,12 @@ priv const DROPLET: u64 = 4
 priv const DAY: u64 = 8
 priv const TAP: u64 = 12
 priv const VIEWS: u64 = 18
-priv const EXPORT: u64 = 24
-priv const LOCAL: u64 = 30
-priv const OUTRO: u64 = 38
-priv const END: u64 = 48
+priv const ABSENCE: u64 = 24
+priv const EXPORT: u64 = 30
+priv const LOCAL: u64 = 36
+priv const ABOUT: u64 = 44
+priv const OUTRO: u64 = 50
+priv const END: u64 = 60
 
 priv fn beat(n: u64) -> u64 { bloodshot.ms(n * 500) }
 priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
@@ -191,13 +193,7 @@ impl bloodshot.Painter for Film {
             } else if t < beat(LOCAL) {
                 light(f, t, mut stage, mut v)
             } else if t < beat(OUTRO) {
-                let at = beat(LOCAL)
-
-                rise(mut v, mut stage, "l1", "Kein Server.", t, at + bloodshot.ms(100), 96.0, 146.0, 48.0, ui.FACE_SEMIBOLD, SNOW, 1.0)
-                rise(mut v, mut stage, "l2", "Kein Konto.", t, beat(LOCAL + 1), 96.0, 208.0, 48.0, ui.FACE_SEMIBOLD, SNOW, 1.0)
-                rise(mut v, mut stage, "l3", "Auch offline.", t, beat(LOCAL + 2), 96.0, 270.0, 48.0, ui.FACE_SEMIBOLD, SNOW, 1.0)
-                rise(mut v, mut stage, "l4", "Alle Einträge bleiben in deinem Browser.", t, beat(LOCAL + 3), 98.0, 348.0, 19.0, ui.FACE_REGULAR, FOG, 1.0)
-                phone(v, mut stage, 6u32, 700.0, 0.0, 0.985 + 0.02 * bloodshot.ramp(t, at, bloodshot.ms(4000)), 1.0)
+                dark(t, mut stage, mut v)
             } else {
                 let at = beat(OUTRO)
                 icon(f, mut stage.scene3d, t, bloodshot.secs(t - at) / 5.0, 0.0)
@@ -209,21 +205,52 @@ impl bloodshot.Painter for Film {
     }
 }
 
-/// The three scenes on the light ground share their phones.
+/// What stays on the device, then what the app is made with.
+priv fn dark(t: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let at = beat(LOCAL)
+    let about = beat(ABOUT)
+    if t < about {
+        let gone = leave(t, about)
+        rise(mut v, mut stage, "l1", "Kein Server.", t, at + bloodshot.ms(100), 96.0, 146.0, 48.0, ui.FACE_SEMIBOLD, SNOW, gone)
+        rise(mut v, mut stage, "l2", "Kein Konto.", t, beat(LOCAL + 1), 96.0, 208.0, 48.0, ui.FACE_SEMIBOLD, SNOW, gone)
+        rise(mut v, mut stage, "l3", "Auch offline.", t, beat(LOCAL + 2), 96.0, 270.0, 48.0, ui.FACE_SEMIBOLD, SNOW, gone)
+        rise(mut v, mut stage, "l4", "Alle Einträge bleiben in deinem Browser.", t, beat(LOCAL + 3), 98.0, 348.0, 19.0, ui.FACE_REGULAR, FOG, gone)
+    } else {
+        rise(mut v, mut stage, "m1", "Erstellt mit", t, about + bloodshot.ms(100), 98.0, 122.0, 28.0, ui.FACE_REGULAR, FOG, 1.0)
+        // The letters run down from their upper edge, the drips last.
+        let run = bloodshot.ramp(t, about + bloodshot.ms(350), bloodshot.ms(1250))
+        let word = ui.Rect.new(88.0, 172.0, 390.0, 216.0)
+        if run > 0.0 {
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+            stage.image_clipped(9u32, word, ui.Rect.new(word.x, word.y, word.w, word.h * run), 1.0, false)
+            stage.layer_end(v)
+        }
+    }
+    let still = 0.985 + 0.02 * bloodshot.ramp(t, at, beat(ABOUT) - at)
+    phone(v, mut stage, 7u32, 700.0, 0.0, still, 1.0 - bloodshot.ramp(t, about, bloodshot.ms(260)))
+    if t >= about { phone(v, mut stage, 8u32, 700.0, 560.0 * (1.0 - go(t, about, 900)), 1.0, 1.0) }
+}
+
+/// The four scenes on the light ground share their phones.
 priv fn light(f: Film, t: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
     let views = go(t, beat(VIEWS), 900)
-    let export = go(t, beat(EXPORT), 900)
     if t < beat(VIEWS) {
         let gone = leave(t, beat(VIEWS))
         rise(mut v, mut stage, "d1", "Ein Tipp, und", t, beat(DAY) + bloodshot.ms(100), 96.0, 178.0, 48.0, ui.FACE_SEMIBOLD, INK, gone)
         rise(mut v, mut stage, "d2", "die Zeit läuft.", t, beat(DAY) + bloodshot.ms(220), 96.0, 238.0, 48.0, ui.FACE_SEMIBOLD, INK, gone)
         rise(mut v, mut stage, "d3", "Kommen und Gehen stempeln.", t, beat(DAY + 1), 98.0, 316.0, 21.0, ui.FACE_REGULAR, MUTED, gone)
-    } else if t < beat(EXPORT) {
-        let gone = leave(t, beat(EXPORT))
+    } else if t < beat(ABSENCE) {
+        let gone = leave(t, beat(ABSENCE))
         rise(mut v, mut stage, "w1", "Tag, Woche,", t, beat(VIEWS) + bloodshot.ms(60), 64.0, 178.0, 48.0, ui.FACE_SEMIBOLD, INK, gone)
         rise(mut v, mut stage, "w2", "Monat.", t, beat(VIEWS) + bloodshot.ms(180), 64.0, 238.0, 48.0, ui.FACE_SEMIBOLD, INK, gone)
         rise(mut v, mut stage, "w3", "Mit Soll und Differenz.", t, beat(VIEWS + 1), 66.0, 316.0, 21.0, ui.FACE_REGULAR, MUTED, gone)
+    } else if t < beat(EXPORT) {
+        let gone = leave(t, beat(EXPORT))
+        rise(mut v, mut stage, "a1", "Ferien und", t, beat(ABSENCE) + bloodshot.ms(60), 96.0, 178.0, 48.0, ui.FACE_SEMIBOLD, INK, gone)
+        rise(mut v, mut stage, "a2", "Feiertage.", t, beat(ABSENCE) + bloodshot.ms(180), 96.0, 238.0, 48.0, ui.FACE_SEMIBOLD, INK, gone)
+        rise(mut v, mut stage, "a3", "Ganze und halbe Tage, mit Saldo.", t, beat(ABSENCE + 1), 98.0, 316.0, 21.0, ui.FACE_REGULAR, MUTED, gone)
     } else {
+        rise(mut v, mut stage, "e4", "Als JSON gesichert und wieder importiert.", t, beat(EXPORT + 2) + bloodshot.ms(250), 98.0, 356.0, 19.0, ui.FACE_REGULAR, MUTED, 1.0)
         rise(mut v, mut stage, "e1", "Export für", t, beat(EXPORT) + bloodshot.ms(60), 96.0, 146.0, 48.0, ui.FACE_SEMIBOLD, INK, 1.0)
         rise(mut v, mut stage, "e2", "alles Weitere.", t, beat(EXPORT) + bloodshot.ms(180), 96.0, 206.0, 48.0, ui.FACE_SEMIBOLD, INK, 1.0)
         let names: [str; 4] = ["Excel", "PDF", "CSV", "JSON"]
@@ -240,11 +267,11 @@ priv fn light(f: Film, t: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloods
         }
     }
 
-    // The day arrives from below, makes room for week and month, and all three for the export.
+    // The day arrives from below, makes room for week and month, and all three for what follows.
     let enter = go(t, beat(DAY), 900)
     let day_x = 700.0 - 192.0 * views
     let day_size = 1.0 - 0.14 * views
-    let fade = 1.0 - bloodshot.ramp(t, beat(EXPORT), bloodshot.ms(260))
+    let fade = 1.0 - bloodshot.ramp(t, beat(ABSENCE), bloodshot.ms(260))
     let after = bloodshot.ramp(t, beat(TAP) + bloodshot.ms(30), bloodshot.ms(110))
     let day_y = 560.0 * (1.0 - enter)
     if after < 1.0 { phone(v, mut stage, 1u32, day_x, day_y, day_size, fade) }
@@ -256,7 +283,10 @@ priv fn light(f: Film, t: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloods
         phone(v, mut stage, 3u32, 662.0, 560.0 * (1.0 - week), 0.86, fade)
         phone(v, mut stage, 4u32, 816.0, 560.0 * (1.0 - month), 0.86, fade)
     }
-    if t >= beat(EXPORT) { phone(v, mut stage, 5u32, 700.0, 560.0 * (1.0 - export), 1.0, 1.0) }
+    if t >= beat(ABSENCE) {
+        phone(v, mut stage, 5u32, 700.0, 560.0 * (1.0 - go(t, beat(ABSENCE), 900)), 1.0, 1.0 - bloodshot.ramp(t, beat(EXPORT), bloodshot.ms(260)))
+    }
+    if t >= beat(EXPORT) { phone(v, mut stage, 6u32, 700.0, 560.0 * (1.0 - go(t, beat(EXPORT), 900)), 1.0, 1.0) }
 }
 
 // ── Sound ────────────────────────────────────────────────────────────────────────────────────────
@@ -269,13 +299,13 @@ priv fn soundtrack() -> audio.Buffer {
     let kit = audio.Rack.braun_kit()
     score.pluck(pluck, 1u32, 1u32, "....1...5...3...", "....4...4...4...", 4)
     score.pluck(pluck, 2u32, 2u32, "1.....5.....3...", "5.....4.....4...", 4)
-    score.pluck(pluck, 3u32, 7u32, "1..3..5..3..5.7.", "7..4..6..4..5.4.", 4)
-    score.pluck(pluck, 8u32, 9u32, "1.....5.....3...", "6.....5.....4...", 4)
-    score.pluck(pluck, 10u32, 11u32, "1..3..5..3..5.7.", "7..4..6..4..5.4.", 4)
-    score.bass(sub, 3u32, 7u32, "1.....1...6.....", "8.....5...6.....", 1, 20.0)
-    score.bass(sub, 10u32, 11u32, "1.....1...6.....", "8.....5...6.....", 1, 20.0)
-    score.drums(kit, .Kick, 3u32, 7u32, "x...x...x...x...", "8...6...7...6...")
-    score.drums(kit, .Kick, 10u32, 11u32, "x...x...x...x...", "8...6...7...6...")
+    score.pluck(pluck, 3u32, 9u32, "1..3..5..3..5.7.", "7..4..6..4..5.4.", 4)
+    score.pluck(pluck, 10u32, 11u32, "1.....5.....3...", "6.....5.....4...", 4)
+    score.pluck(pluck, 12u32, 14u32, "1..3..5..3..5.7.", "7..4..6..4..5.4.", 4)
+    score.bass(sub, 3u32, 9u32, "1.....1...6.....", "8.....5...6.....", 1, 20.0)
+    score.bass(sub, 12u32, 14u32, "1.....1...6.....", "8.....5...6.....", 1, 20.0)
+    score.drums(kit, .Kick, 3u32, 9u32, "x...x...x...x...", "8...6...7...6...")
+    score.drums(kit, .Kick, 12u32, 14u32, "x...x...x...x...", "8...6...7...6...")
     score.tail_fade(dur - bloodshot.ms(1800))
 
     let mix = bloodshot.MixGraph.new(dur, 48000u32)
@@ -285,8 +315,12 @@ priv fn soundtrack() -> audio.Buffer {
     mix.foley.add_harmonic_tick(1.5, 440.0, -0.2, -10.0)
     mix.foley.add_harmonic_tick(2.0, 659.3, -0.3, -13.0)
     mix.foley.add_harmonic_tick(6.0, 880.0, 0.3, -8.0)
-    for i in 0..4 { mix.foley.add_harmonic_tick(12.5 + 0.125 * i.to_f64(), 659.3 + 110.0 * i.to_f64(), -0.3 + 0.1 * i.to_f32(), -15.0) }
-    mix.foley.add_cinema_impact(19.0, 0.8, -16.0)
+    for i in 0..4 { mix.foley.add_harmonic_tick(15.5 + 0.125 * i.to_f64(), 659.3 + 110.0 * i.to_f64(), -0.3 + 0.1 * i.to_f32(), -15.0) }
+    // The letters drip.
+    mix.foley.add_harmonic_tick(23.1, 440.0, -0.3, -13.0)
+    mix.foley.add_harmonic_tick(23.35, 554.4, -0.1, -15.0)
+    mix.foley.add_harmonic_tick(23.6, 659.3, -0.2, -14.0)
+    mix.foley.add_cinema_impact(25.0, 0.8, -16.0)
     mix.set_reverb_sends(0.0, 0.12, 0.10)
     mix.bounce_report().buffer
 }
@@ -307,7 +341,8 @@ priv fn build(path: Option<str>) -> bloodshot.Scene<Film> needs { std.sys.Fs, bl
         ]
     }
     let seq = bloodshot.Seq.new()
-    let marks: [(str, u64); 7] = [("Drop", DROP), ("Day", DAY), ("Tap", TAP), ("Views", VIEWS), ("Export", EXPORT), ("Local", LOCAL), ("Outro", OUTRO)]
+    let marks: [(str, u64); 9] = [("Drop", DROP), ("Day", DAY), ("Tap", TAP), ("Views", VIEWS), ("Absence", ABSENCE), ("Export", EXPORT)
+        ("Local", LOCAL), ("About", ABOUT), ("Outro", OUTRO)]
     for m in marks {
         seq.seek(beat(m.1))
         let _ = seq.beat(m.0)
@@ -321,7 +356,7 @@ priv fn build(path: Option<str>) -> bloodshot.Scene<Film> needs { std.sys.Fs, bl
         .None => []
     }
     let images: Vec<bloodshot.ImageSpec> = []
-    for i in 1u32..7u32 { images.push(bloodshot.ImageSpec { slot: i, path: "target/tk/$i.png" }) }
+    for i in 1u32..10u32 { images.push(bloodshot.ImageSpec { slot: i, path: "target/tk/$i.png" }) }
     bloodshot.Scene<Film> {
         title: "timekeeper-blood", duration_ns: beat(END), tl: seq.compile_timeline()?
         spec: bloodshot.CanvasSpec.hd1080p60(), rig: move film, geometry: move g, images: move images

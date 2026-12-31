@@ -262,6 +262,9 @@ li code { display: block; }
 
 .about { text-align: center; }
 .logo { display: block; margin: 0.75rem auto; }
+.made-with { display: block; width: fit-content; margin: 1rem auto 0; border-radius: var(--radius); color: var(--muted); text-decoration: none; }
+.made-with img { display: block; width: 15rem; max-width: 100%; height: auto; margin-top: 0.25rem; }
+.film { display: block; width: 100%; height: auto; border-radius: var(--radius); background: #17202e; }
 .app-name { margin: 0; font-size: 1.35rem; font-weight: 600; }
 .facts { display: inline-block; margin: 0.5rem 0; text-align: left; }
 .facts > div { display: flex; gap: 1rem; padding: 0.2rem 0; }

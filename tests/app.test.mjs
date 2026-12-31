@@ -639,6 +639,9 @@ test('the about page shows the version, the date and the commit', async () => {
     assert.match(b.text, /31\.12\.2026 20:05/);
     assert.match(b.html, new RegExp(`/commit/${commit}'[^>]*><code title='${commit}'>0123456</code>`));
     assert.match(b.html, /<img class='logo' src='favicon\.svg'/);
+    assert.match(b.html, /<a href='#\/about' aria-current='page'>/);
+    assert.match(b.html, /Erstellt mit<\/span> <img src='blood\.svg'[^>]* alt='Blood'>/);
+    assert.match(b.html, /<video [^>]*src='video\/timekeeper-blood\.mp4'[^>]* preload='none' controls/);
     const plain = await Browser.open({ hash: '#/about', languages: 'en' });
     assert.equal(plain.text.match(/unknown/g).length, 3);
 });

@@ -1,0 +1,351 @@
+/// timekeeper-blood in 24 seconds. A drop starts the clock, then the app shows what it does.
+/// Stage coordinates: 960 x 540 points, 120 BPM.
+///
+/// To render it, copy this file to src/examples/flagship/ and screenshots/ to target/tk/ in a
+/// checkout of Bloodshot v0.1.2, and run `./scripts/bloodshot render timekeeper_blood target/film.mp4`.
+namespace bloodshot.timekeeper_blood
+
+priv const URL: str = "rogerbriggen.github.io/timekeeper-blood"
+priv const INK: ui.Color = ui.Color.srgb(23u8, 32u8, 46u8, 1.0)
+priv const MUTED: ui.Color = ui.Color.srgb(54u8, 64u8, 79u8, 1.0)
+priv const PAPER: ui.Color = ui.Color.srgb(244u8, 245u8, 247u8, 1.0)
+priv const NIGHT: ui.Color = ui.Color.srgb(14u8, 17u8, 22u8, 1.0)
+priv const SNOW: ui.Color = ui.Color.srgb(240u8, 243u8, 248u8, 1.0)
+priv const FOG: ui.Color = ui.Color.srgb(172u8, 182u8, 197u8, 1.0)
+priv const BLUE: ui.Color = ui.Color.srgb(31u8, 86u8, 196u8, 1.0)
+priv const RED: ui.Color = ui.Color.srgb(211u8, 18u8, 42u8, 1.0)
+priv const WHITE: ui.Color = ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
+
+/// Size of the framed screenshots in points, including the room for their shadow.
+priv const PHONE_W: f32 = 276.64
+priv const PHONE_H: f32 = 517.44
+priv const PHONE_Y: f32 = 11.28
+
+// The film in beats of half a second.
+priv const DROP: u64 = 3
+priv const DROPLET: u64 = 4
+priv const DAY: u64 = 8
+priv const TAP: u64 = 12
+priv const VIEWS: u64 = 18
+priv const EXPORT: u64 = 24
+priv const LOCAL: u64 = 30
+priv const OUTRO: u64 = 38
+priv const END: u64 = 48
+
+priv fn beat(n: u64) -> u64 { bloodshot.ms(n * 500) }
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+/// Leaves fast and settles long.
+priv fn go(t: u64, at: u64, dur_ms: u64) -> f32 { bloodshot.ease_quint_out(bloodshot.ramp(t, at, bloodshot.ms(dur_ms))) }
+
+/// Presence of a scene which leaves shortly before `until`.
+priv fn leave(t: u64, until: u64) -> f32 { 1.0 - bloodshot.ramp(t, until - bloodshot.ms(260), bloodshot.ms(220)) }
+
+// ── The icon as an object. One unit is 25 units of the favicon, whose centre is the origin. ──────
+
+/// The outline of the favicon's drop, revolved: a quarter circle below, its Bézier curve above.
+priv fn drop_mesh() -> bloodshot.Mesh3D {
+    let p: Vec<bloodshot.Profile3D> = []
+    for i in 0..17 {
+        let a = i.to_f32() / 16.0 * std.f32.PI * 0.5
+        p.push(bloodshot.profile3d(if i == 0 { 0.0 } else { 0.52 * std.f32.sin(a) }, -0.52 * std.f32.cos(a)))
+    }
+    for i in 1..33 {
+        let s = i.to_f32() / 32.0
+        let q = 1.0 - s
+        let r = q*q*q * 0.52 + 3.0*q*q*s * 0.52 + 3.0*q*s*s * 0.18
+        let y = 3.0*q*q*s * 0.36 + 3.0*q*s*s * 0.68 + s*s*s * 1.08
+        p.push(bloodshot.profile3d(if i == 32 { 0.0 } else { r }, y))
+    }
+    bloodshot.Mesh3D.lathe(p, 96)
+}
+
+priv fn hand_mesh(length: f32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_tube(v(0.0, 0.0, 0.0), v(0.0, length, 0.0), bloodshot.TubeOptions { r0: 0.13, r1: 0.13, segments: 40, cap: false })
+    m.push_mesh(bloodshot.Mesh3D.sphere(0.13, 3), bloodshot.Transform3D {})
+    m.push_mesh(bloodshot.Mesh3D.sphere(0.13, 3), bloodshot.Transform3D.at(v(0.0, length, 0.0)))
+    m
+}
+
+/// A hand which points `deg` clockwise from twelve o'clock.
+priv fn hand_pose(deg: f32) -> bloodshot.Transform3D {
+    let a = deg * std.f32.PI / 180.0
+    let c = std.f32.cos(a)
+    let s = std.f32.sin(a)
+    bloodshot.Transform3D { x: v(c, -s, 0.0), y: v(s, c, 0.0), z: v(0.0, 0.0, 1.0), origin: v(0.0, 0.0, 0.34) }
+}
+
+/// Falls into its place in the icon, flattens on contact and rings out.
+priv fn drop_pose(t: u64, hit: u64, x: f32, y: f32, size: f32) -> bloodshot.Transform3D {
+    let fall = bloodshot.ramp(t, hit - bloodshot.ms(620), bloodshot.ms(620))
+    let after = if t > hit { bloodshot.secs(t - hit) } else { 0.0 }
+    let ring = if t > hit { std.f32.exp(-6.5 * after) * std.f32.cos(after * 21.0) } else { 0.0 }
+    let flat = 1.0 - 0.26 * ring * ui.clamp01(after * 30.0)
+    let wide = 1.0 / std.f32.sqrt(flat)
+    let height = 6.6 * (1.0 - fall * fall)
+    bloodshot.Transform3D {
+        x: v(size * wide, 0.0, 0.0), y: v(0.0, size * flat, 0.0), z: v(0.0, 0.0, size * wide * 0.72)
+        origin: v(x, y + height, 0.30 + 0.40 * size)
+    }
+}
+
+pub struct Film {
+    priv tile: bloodshot.MeshId
+    priv ring: bloodshot.MeshId
+    priv minute: bloodshot.MeshId
+    priv hour: bloodshot.MeshId
+    priv drop: bloodshot.MeshId
+    priv wall: bloodshot.MeshId
+    priv chips: [f32; 4]
+}
+
+/// `turn` winds the clock back from the time in the favicon, `drift` moves the camera from 0 to 1.
+priv fn icon(f: Film, mut s: bloodshot.Scene3D, t: u64, drift: f32, turn: f32) {
+    let eye = v(-1.7 + 1.5 * drift, 1.5 - 0.5 * drift, 17.2 - 1.0 * drift)
+    let aim = v(3.35, 0.0, 0.0)
+    s.begin(bloodshot.Camera3D { eye, target: aim, fov_y_deg: 27.0, focus_distance: eye.length() }, bloodshot.Trace3D {
+        spp: 48u32, bounces: 5u32, denoise_passes: 2u32, coverage_filter: 0.62
+        environment: v(0.030, 0.036, 0.050), exposure: 1.1
+    })
+    let white = bloodshot.Material3D { albedo: v(0.86, 0.87, 0.89), roughness: 0.38, clearcoat: 0.4, coat_roughness: 0.16 }
+    s.instance(f.wall, bloodshot.Transform3D { x: v(70.0, 0.0, 0.0), y: v(0.0, 44.0, 0.0), origin: v(0.0, 0.0, -2.4) },
+        bloodshot.Material3D { albedo: v(0.030, 0.038, 0.058), roughness: 0.75 })
+    s.instance(f.tile, bloodshot.Transform3D {}, bloodshot.Material3D {
+        albedo: bloodshot.V3.srgb(31u8, 86u8, 196u8), roughness: 0.42, clearcoat: 0.7, coat_roughness: 0.2
+    })
+    s.instance(f.ring, bloodshot.Transform3D { x: v(1.0, 0.0, 0.0), y: v(0.0, 0.0, 1.0), z: v(0.0, -1.0, 0.0), origin: v(0.0, 0.0, 0.31) }, white)
+    s.instance(f.minute, hand_pose(-720.0 * turn), white)
+    s.instance(f.hour, hand_pose(246.4 - 60.0 * turn), white)
+    let blood = bloodshot.Material3D {
+        albedo: v(0.62, 0.006, 0.020), roughness: 0.3, clearcoat: 1.0, coat_roughness: 0.05
+    }
+    s.instance(f.drop, drop_pose(t, beat(DROP), 0.92, -0.88, 1.0), blood)
+    s.instance(f.drop, drop_pose(t, beat(DROPLET), -0.04, -1.28, 0.54), blood)
+    let up = v(0.0, 1.0, 0.0)
+    let centre = v(0.0, 0.0, 0.0)
+    s.area_light(f.wall, v(-6.5, 7.0, 9.0), centre, up, 5.0, 5.0, v(1900.0, 1850.0, 1750.0))
+    s.area_light(f.wall, v(9.0, 2.0, 5.0), centre, up, 1.6, 8.0, v(620.0, 700.0, 900.0))
+}
+
+// ── Type and phones ──────────────────────────────────────────────────────────────────────────────
+
+/// A headline which rises through its own mask and leaves as a whole.
+priv fn rise(mut view: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, text: str, t: u64, at: u64,
+             x: f32, y: f32, size_pt: f32, face: u8, ink: ui.Color, gone: f32) {
+    bloodshot.draw_masked_rise(mut view, mut stage, key, text, bloodshot.MaskedRiseSpec {
+        x, y, size_pt, face, ink: bloodshot.with_alpha(ink, ink.a * gone), progress: go(t, at, 700), lift_pt: size_pt * 0.9
+    })
+}
+
+/// Screenshot `slot` with its centre at `x`, seen at `size`.
+priv fn phone(view: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, slot: u32, x: f32, dy: f32, size: f32, alpha: f32) {
+    if alpha <= 0.002 { return }
+    stage.layer_begin(view, bloodshot.gpu.LayerTransform {
+        anchor_x: x, anchor_y: 270.0, ty: dy, sx: size, sy: size, opacity: alpha
+    })
+    stage.bleed_begin(view)
+    stage.image(slot, ui.Rect.new(x - PHONE_W * 0.5, PHONE_Y, PHONE_W, PHONE_H), 1.0)
+    stage.bleed_end(view)
+    stage.layer_end(view)
+}
+
+/// A fingertip on the button of the first screenshot.
+priv fn finger(mut view: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: u64, x: f32, y: f32) {
+    let hit = beat(TAP)
+    let come = go(t, hit - bloodshot.ms(700), 560)
+    let away = bloodshot.ramp(t, hit + bloodshot.ms(260), bloodshot.ms(260))
+    let press = bloodshot.ramp(t, hit - bloodshot.ms(90), bloodshot.ms(90)) - bloodshot.ramp(t, hit + bloodshot.ms(60), bloodshot.ms(160))
+    let alpha = come * (1.0 - away)
+    let wave = bloodshot.ramp(t, hit, bloodshot.ms(520))
+    stage.layer_begin(view, bloodshot.gpu.LayerTransform {})
+    if wave > 0.0 && wave < 1.0 {
+        let r = 15.0 + 44.0 * bloodshot.ease_quint_out(wave)
+        let _ = bloodshot.draw_pill(mut view, "wave", ui.Rect.new(x - r, y - r, 2.0 * r, 2.0 * r), bloodshot.PillSpec {
+            border: bloodshot.with_alpha(WHITE, 0.85 * (1.0 - wave)), border_w: 2.0
+        })
+    }
+    if alpha > 0.002 {
+        let r = 15.0 - 3.0 * press
+        let fy = y + 70.0 * (1.0 - come)
+        let _ = bloodshot.draw_pill(mut view, "finger", ui.Rect.new(x - r, fy - r, 2.0 * r, 2.0 * r), bloodshot.PillSpec {
+            fill: bloodshot.with_alpha(WHITE, 0.62 * alpha), border: bloodshot.with_alpha(INK, 0.55 * alpha), border_w: 1.5
+        })
+    }
+    stage.layer_end(view)
+}
+
+impl bloodshot.Painter for Film {
+    fn draw(f: Film, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let t = sample.t_ns
+        let solid = t < beat(DAY) || t >= beat(OUTRO)
+        let night = t >= beat(LOCAL)
+        let ground = if solid { ui.Color.clear() } else if night { NIGHT } else { PAPER }
+        let root = v.style(ui.Style { bg: .Some(ground) })
+        v.stack("root", ui.Box { style: root, w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            if t < beat(DAY) {
+                let wind = 1.0 - go(t, 0, 1900)
+                icon(f, mut stage.scene3d, t, bloodshot.secs(t) / 4.0, wind)
+                rise(mut v, mut stage, "name", "timekeeper-blood", t, beat(DROP), 446.0, 208.0, 54.0, ui.FACE_SEMIBOLD, SNOW, 1.0)
+                rise(mut v, mut stage, "what", "Arbeitszeit erfassen, direkt im Browser.", t, beat(DROPLET), 449.0, 284.0, 21.0, ui.FACE_REGULAR, FOG, 1.0)
+            } else if t < beat(LOCAL) {
+                light(f, t, mut stage, mut v)
+            } else if t < beat(OUTRO) {
+                let at = beat(LOCAL)
+
+                rise(mut v, mut stage, "l1", "Kein Server.", t, at + bloodshot.ms(100), 96.0, 146.0, 48.0, ui.FACE_SEMIBOLD, SNOW, 1.0)
+                rise(mut v, mut stage, "l2", "Kein Konto.", t, beat(LOCAL + 1), 96.0, 208.0, 48.0, ui.FACE_SEMIBOLD, SNOW, 1.0)
+                rise(mut v, mut stage, "l3", "Auch offline.", t, beat(LOCAL + 2), 96.0, 270.0, 48.0, ui.FACE_SEMIBOLD, SNOW, 1.0)
+                rise(mut v, mut stage, "l4", "Alle Einträge bleiben in deinem Browser.", t, beat(LOCAL + 3), 98.0, 348.0, 19.0, ui.FACE_REGULAR, FOG, 1.0)
+                phone(v, mut stage, 6u32, 700.0, 0.0, 0.985 + 0.02 * bloodshot.ramp(t, at, bloodshot.ms(4000)), 1.0)
+            } else {
+                let at = beat(OUTRO)
+                icon(f, mut stage.scene3d, t, bloodshot.secs(t - at) / 5.0, 0.0)
+                rise(mut v, mut stage, "end1", "timekeeper-blood", t, at + bloodshot.ms(150), 446.0, 178.0, 54.0, ui.FACE_SEMIBOLD, SNOW, 1.0)
+                rise(mut v, mut stage, "end2", "In Blood geschrieben, zu WebAssembly kompiliert.", t, beat(OUTRO + 1), 449.0, 254.0, 20.0, ui.FACE_REGULAR, FOG, 1.0)
+                rise(mut v, mut stage, "end3", URL, t, beat(OUTRO + 2), 449.0, 300.0, 20.0, ui.FACE_SEMIBOLD, SNOW, 1.0)
+            }
+        }
+    }
+}
+
+/// The three scenes on the light ground share their phones.
+priv fn light(f: Film, t: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let views = go(t, beat(VIEWS), 900)
+    let export = go(t, beat(EXPORT), 900)
+    if t < beat(VIEWS) {
+        let gone = leave(t, beat(VIEWS))
+        rise(mut v, mut stage, "d1", "Ein Tipp, und", t, beat(DAY) + bloodshot.ms(100), 96.0, 178.0, 48.0, ui.FACE_SEMIBOLD, INK, gone)
+        rise(mut v, mut stage, "d2", "die Zeit läuft.", t, beat(DAY) + bloodshot.ms(220), 96.0, 238.0, 48.0, ui.FACE_SEMIBOLD, INK, gone)
+        rise(mut v, mut stage, "d3", "Kommen und Gehen stempeln.", t, beat(DAY + 1), 98.0, 316.0, 21.0, ui.FACE_REGULAR, MUTED, gone)
+    } else if t < beat(EXPORT) {
+        let gone = leave(t, beat(EXPORT))
+        rise(mut v, mut stage, "w1", "Tag, Woche,", t, beat(VIEWS) + bloodshot.ms(60), 64.0, 178.0, 48.0, ui.FACE_SEMIBOLD, INK, gone)
+        rise(mut v, mut stage, "w2", "Monat.", t, beat(VIEWS) + bloodshot.ms(180), 64.0, 238.0, 48.0, ui.FACE_SEMIBOLD, INK, gone)
+        rise(mut v, mut stage, "w3", "Mit Soll und Differenz.", t, beat(VIEWS + 1), 66.0, 316.0, 21.0, ui.FACE_REGULAR, MUTED, gone)
+    } else {
+        rise(mut v, mut stage, "e1", "Export für", t, beat(EXPORT) + bloodshot.ms(60), 96.0, 146.0, 48.0, ui.FACE_SEMIBOLD, INK, 1.0)
+        rise(mut v, mut stage, "e2", "alles Weitere.", t, beat(EXPORT) + bloodshot.ms(180), 96.0, 206.0, 48.0, ui.FACE_SEMIBOLD, INK, 1.0)
+        let names: [str; 4] = ["Excel", "PDF", "CSV", "JSON"]
+        let x: f32 = 98.0
+        for i in 0..4 {
+            let w = f.chips[i] + 32.0
+            let at = beat(EXPORT + 1) + bloodshot.ms(i * 125)
+            // The pill first, then its name, so that the text never stands on a half faded ground.
+            let _ = bloodshot.draw_pill(mut v, "chip$i", ui.Rect.new(x, 294.0, w, 40.0), bloodshot.PillSpec {
+                fill: bloodshot.with_alpha(BLUE, bloodshot.ramp(t, at, bloodshot.ms(130)))
+            })
+            rise(mut v, mut stage, "chipname$i", names[i], t, at + bloodshot.ms(110), x + 16.0, 302.5, 19.0, ui.FACE_SEMIBOLD, WHITE, 1.0)
+            x += w + 10.0
+        }
+    }
+
+    // The day arrives from below, makes room for week and month, and all three for the export.
+    let enter = go(t, beat(DAY), 900)
+    let day_x = 700.0 - 192.0 * views
+    let day_size = 1.0 - 0.14 * views
+    let fade = 1.0 - bloodshot.ramp(t, beat(EXPORT), bloodshot.ms(260))
+    let after = bloodshot.ramp(t, beat(TAP) + bloodshot.ms(30), bloodshot.ms(110))
+    let day_y = 560.0 * (1.0 - enter)
+    if after < 1.0 { phone(v, mut stage, 1u32, day_x, day_y, day_size, fade) }
+    phone(v, mut stage, 2u32, day_x, day_y, day_size, fade * after)
+    if t < beat(VIEWS) { finger(mut v, mut stage, t, 764.0, 192.0) }
+    if t >= beat(VIEWS) {
+        let week = go(t, beat(VIEWS) + bloodshot.ms(80), 900)
+        let month = go(t, beat(VIEWS + 1), 900)
+        phone(v, mut stage, 3u32, 662.0, 560.0 * (1.0 - week), 0.86, fade)
+        phone(v, mut stage, 4u32, 816.0, 560.0 * (1.0 - month), 0.86, fade)
+    }
+    if t >= beat(EXPORT) { phone(v, mut stage, 5u32, 700.0, 560.0 * (1.0 - export), 1.0, 1.0) }
+}
+
+// ── Sound ────────────────────────────────────────────────────────────────────────────────────────
+
+priv fn soundtrack() -> audio.Buffer {
+    let dur = beat(END)
+    let score = audio.Score.new(audio.Groove.straight(120.0), audio.Key.minor(9u8), dur)
+    let pluck = audio.Rack.glass_fm_pluck()
+    let sub = audio.Rack.warm_analog_sub()
+    let kit = audio.Rack.braun_kit()
+    score.pluck(pluck, 1u32, 1u32, "....1...5...3...", "....4...4...4...", 4)
+    score.pluck(pluck, 2u32, 2u32, "1.....5.....3...", "5.....4.....4...", 4)
+    score.pluck(pluck, 3u32, 7u32, "1..3..5..3..5.7.", "7..4..6..4..5.4.", 4)
+    score.pluck(pluck, 8u32, 9u32, "1.....5.....3...", "6.....5.....4...", 4)
+    score.pluck(pluck, 10u32, 11u32, "1..3..5..3..5.7.", "7..4..6..4..5.4.", 4)
+    score.bass(sub, 3u32, 7u32, "1.....1...6.....", "8.....5...6.....", 1, 20.0)
+    score.bass(sub, 10u32, 11u32, "1.....1...6.....", "8.....5...6.....", 1, 20.0)
+    score.drums(kit, .Kick, 3u32, 7u32, "x...x...x...x...", "8...6...7...6...")
+    score.drums(kit, .Kick, 10u32, 11u32, "x...x...x...x...", "8...6...7...6...")
+    score.tail_fade(dur - bloodshot.ms(1800))
+
+    let mix = bloodshot.MixGraph.new(dur, 48000u32)
+    mix.add_music(score.bounce_raw(audio.KitBank.empty()), 0, 0, dur, -8.0)
+    // The drops land, the finger taps, the cards and chips arrive.
+    mix.foley.add_cinema_impact(1.5, 0.8, -14.0)
+    mix.foley.add_harmonic_tick(1.5, 440.0, -0.2, -10.0)
+    mix.foley.add_harmonic_tick(2.0, 659.3, -0.3, -13.0)
+    mix.foley.add_harmonic_tick(6.0, 880.0, 0.3, -8.0)
+    for i in 0..4 { mix.foley.add_harmonic_tick(12.5 + 0.125 * i.to_f64(), 659.3 + 110.0 * i.to_f64(), -0.3 + 0.1 * i.to_f32(), -15.0) }
+    mix.foley.add_cinema_impact(19.0, 0.8, -16.0)
+    mix.set_reverb_sends(0.0, 0.12, 0.10)
+    mix.bounce_report().buffer
+}
+
+priv fn build(path: Option<str>) -> bloodshot.Scene<Film> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let square = bloodshot.rounded_rect_pts(4.0, 4.0, 0.88, 20)
+    let film = Film {
+        tile: g.add(bloodshot.Mesh3D.extrude_polygon(square, [], bloodshot.ExtrudeOptions {
+            depth: 0.5, bevel: 0.09, bevel_segments: 6u32, centered: true
+        }))
+        ring: g.add(bloodshot.Mesh3D.ring(1.22, 1.50, 0.24, 0.09, 160))
+        minute: g.add(hand_mesh(0.84)), hour: g.add(hand_mesh(0.70))
+        drop: g.add(drop_mesh()), wall: g.add(bloodshot.Mesh3D.panel())
+        chips: [
+            bloodshot.exact_advance("Excel", 19.0, ui.FACE_SEMIBOLD), bloodshot.exact_advance("PDF", 19.0, ui.FACE_SEMIBOLD)
+            bloodshot.exact_advance("CSV", 19.0, ui.FACE_SEMIBOLD), bloodshot.exact_advance("JSON", 19.0, ui.FACE_SEMIBOLD)
+        ]
+    }
+    let seq = bloodshot.Seq.new()
+    let marks: [(str, u64); 7] = [("Drop", DROP), ("Day", DAY), ("Tap", TAP), ("Views", VIEWS), ("Export", EXPORT), ("Local", LOCAL), ("Outro", OUTRO)]
+    for m in marks {
+        seq.seek(beat(m.1))
+        let _ = seq.beat(m.0)
+    }
+    seq.seek(beat(END))
+    let clips: Vec<bloodshot.AudioClip> = match path {
+        .Some(wav) => {
+            bloodshot.write_wav_i16(wav, soundtrack())?
+            [bloodshot.AudioClip.single(wav)]
+        }
+        .None => []
+    }
+    let images: Vec<bloodshot.ImageSpec> = []
+    for i in 1u32..7u32 { images.push(bloodshot.ImageSpec { slot: i, path: "target/tk/$i.png" }) }
+    bloodshot.Scene<Film> {
+        title: "timekeeper-blood", duration_ns: beat(END), tl: seq.compile_timeline()?
+        spec: bloodshot.CanvasSpec.hd1080p60(), rig: move film, geometry: move g, images: move images
+        auto_glide: true, audio: clips, cuts: [beat(DAY), beat(LOCAL), beat(OUTRO)]
+    }
+}
+
+pub fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
+    try {
+        params.apply_cli_overrides()?
+        let .Some(opts) = params.finish()? else { return 0u8 }
+        let wav: Option<str> = if opts.uses_audio() { .Some("target/timekeeper_blood.wav") } else { .None }
+        bloodshot.run_scene_cli(build(wav)?, opts)
+    } catch {
+        e => { std.sys.Stdio.eprintln("timekeeper-blood: ${e.detail}"); 1u8 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        run(std.os.args())
+    }
+}

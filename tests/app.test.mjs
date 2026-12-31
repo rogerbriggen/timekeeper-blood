@@ -28,7 +28,7 @@ class Browser {
     now = Date.parse('2026-12-24T14:30:00+01:00');
     #count = 0n;
 
-    static async open({ languages = 'de-CH', hash = '#/', from } = {}) {
+    static async open({ languages = 'de-CH', hash = '#/', from, build } = {}) {
         const browser = new Browser();
         if (from) {
             Object.assign(browser, { entries: from.entries, settings: from.settings, links: from.links, now: from.now });
@@ -39,7 +39,7 @@ class Browser {
         });
         browser.hash = hash;
         browser.languages = languages;
-        browser.send({ type: 'load', hash, address: 'https://example.org/app/', languages, ...browser.data });
+        browser.send({ type: 'load', hash, address: 'https://example.org/app/', languages, build, ...browser.data });
         return browser;
     }
 
@@ -71,7 +71,14 @@ class Browser {
         }
     }
 
-    #write({ id, expected, entry, settings, links, linksBefore }) {
+    #write({ id, expected, entry, entries, settings, links, linksBefore }) {
+        if (entries) {
+            const isCurrent = entries.every(e => (this.entries.has(e.id) ? Date.parse(this.entries.get(e.id).modifiedAt) : 0) === e.expected);
+            if (isCurrent) {
+                entries.forEach(e => this.entries.set(e.id, e.entry));
+            }
+            return isCurrent;
+        }
         if (settings) {
             this.settings = settings;
             return true;
@@ -372,6 +379,98 @@ test('PDF', async () => {
     assert.match(b.html, /class='toast'/);
 });
 
+// --- Import ---
+
+test('a JSON export can be imported in an empty browser', async () => {
+    const a = await withData();
+    a.open('#/day/2026-12-23');
+    a.click('edit');
+    a.submit({ date: '2026-12-23', time: '08:00', note: 'Zürich "\u{1f600}"' });
+    const text = exportAs(a, 'json').toString('utf8');
+
+    const b = await Browser.open({ languages: 'en' });
+    b.open('#/export');
+    b.send({ type: 'import', text });
+    assert.match(b.html, /New: 5, changed: 0, unchanged: 0/);
+    assert.equal(b.entries.size, 0);
+    b.click('import');
+    assert.match(b.html, /Imported: 5 new, 0 changed/);
+    const sorted = x => x.list.sort((p, q) => p.id < q.id ? -1 : 1);
+    assert.deepEqual(sorted(b), sorted(a));
+    b.open('#/day/2026-12-23');
+    assert.match(b.html, /<dd class='worked'>8:30/);
+
+    b.open('#/export');
+    b.send({ type: 'import', text });
+    assert.match(b.html, /New: 0, changed: 0, unchanged: 5[\s\S]*nothing to import/);
+    assert.doesNotMatch(b.html, /data-action='import'/);
+});
+
+test('of two versions the newer one stays, and entries which are only here as well', async () => {
+    const b = await Browser.open();
+    b.click('stamp');
+    const old = structuredClone(b.list[0]);
+    b.now += 60_000;
+    b.click('edit');
+    b.submit({ date: '2026-12-24', time: '14:00', note: 'newer' });
+    b.click('stamp');
+    b.open('#/export');
+    b.send({ type: 'import', text: JSON.stringify({ formatVersion: 1, entries: [old] }) });
+    assert.match(b.html, /Neu: 0, geändert: 0, unverändert: 1/);
+
+    const newest = { ...old, note: 'newest', modifiedAt: '2026-12-31T00:00:00+00:00' };
+    b.send({ type: 'import', text: JSON.stringify({ formatVersion: 1, entries: [newest, old, newest] }) });
+    b.click('import-cancel');
+    assert.equal(b.entries.get(old.id).note, 'newer');
+    b.send({ type: 'import', text: JSON.stringify({ formatVersion: 1, entries: [newest, old, newest] }) });
+    b.click('import');
+    assert.equal(b.entries.get(old.id).note, 'newest');
+    assert.equal(b.entries.size, 2);
+});
+
+test('an export of the original Timekeeper is imported without deleted and damaged entries', async () => {
+    const b = await Browser.open({ hash: '#/export' });
+    const entry = {
+        id: '0f8fad5b-d9cb-469f-a165-70867728950e', kind: 'Timestamp', date: '2026-07-01', timestamp: '2026-07-01T08:15:00+02:00',
+        durationMinutes: null, note: null, modifiedAt: '2026-07-01T06:15:03.123+00:00', isDeleted: false, isInactive: false,
+    };
+    b.send({ type: 'import', text: JSON.stringify({ formatVersion: 1, exportedAt: '2026-07-02T06:15:03.1234567+00:00', from: '2026-07-01', to: '2026-07-31', entries: [
+        entry, { ...entry, id: 'b', isDeleted: true }, { ...entry, id: 'c', date: '2026-07-02' }, { ...entry, id: 'd', note: 'x'.repeat(501) }, null,
+    ] }, null, 2) });
+    assert.match(b.html, /Neu: 1,/);
+    assert.match(b.html, /ausgelassen werden: 3/);
+    b.click('import');
+    assert.deepEqual(b.list, [entry]);
+});
+
+test('other files are rejected, and nothing is shown as imported unless it is stored', async () => {
+    const b = await Browser.open({ hash: '#/export' });
+    for (const text of ['', 'x', '[]', '{}', '{"formatVersion":2,"entries":[]}', '{"formatVersion":1}', '{"formatVersion":1,"entries":7}', '{"formatVersion":1,"entries":[{}']) {
+        b.send({ type: 'import', text });
+        assert.match(b.html, /role='alert'>Diese Datei/, text);
+    }
+    const text = exportAs(await withData(), 'json').toString('utf8');
+    b.send({ type: 'import', text });
+    b.failing = true;
+    b.click('import');
+    assert.match(b.html, /role='alert'/);
+    assert.equal(b.entries.size, 0);
+    b.open('#/week/2026-12-23');
+    assert.match(b.html, /<dd class='worked'>0:00/);
+});
+
+test('the about page shows the version, the date and the commit', async () => {
+    const commit = '0123456789abcdef0123456789abcdef01234567';
+    const b = await Browser.open({ hash: '#/about', build: { version: '1.2.3', commit, isChanged: false, time: Date.parse('2026-12-31T19:05:00Z') } });
+    assert.match(b.text, /Copyright © 2026 Roger Briggen/);
+    assert.match(b.text, /Version 1\.2\.3 /);
+    assert.match(b.text, /31\.12\.2026 20:05/);
+    assert.match(b.html, new RegExp(`/commit/${commit}'[^>]*><code title='${commit}'>0123456</code>`));
+    assert.match(b.html, /<img class='logo' src='favicon\.svg'/);
+    const plain = await Browser.open({ hash: '#/about', languages: 'en' });
+    assert.equal(plain.text.match(/unknown/g).length, 3);
+});
+
 test('ten years with many entries are exported and shown in time', async () => {
     const b = await Browser.open();
     const entries = [];
@@ -392,6 +491,10 @@ test('ten years with many entries are exported and shown in time', async () => {
         assert.match(b.html, /class='success'/, format);
         assert.ok(performance.now() - start < 20_000, format);
     }
+    const other = await Browser.open({ hash: '#/export' });
+    other.send({ type: 'import', text: b.file.content.toString('utf8') });
+    other.click('import');
+    assert.equal(other.entries.size, entries.length);
     const start = performance.now();
     b.send({ type: 'tick' });
     assert.ok(performance.now() - start < 1000);

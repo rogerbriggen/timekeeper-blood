@@ -1,5 +1,6 @@
 // Runs the app: sends events to the module and does what it answers.
 
+import { build } from './build.js';
 import { show, takeOver } from './dom.js';
 import { createModule } from './module.js';
 import { saveFile, watchUpdates } from './platform.js';
@@ -7,6 +8,9 @@ import { loadAll, write } from './store.js';
 
 const TICK = 15_000;
 const TOAST = 8_000;
+
+// An export of ten years with four timestamps a day has about 6 MB.
+const MAX_IMPORT = 64 * 1024 * 1024;
 
 const root = document.getElementById('app');
 const others = 'BroadcastChannel' in window ? new BroadcastChannel('timekeeper-blood') : null;
@@ -109,6 +113,12 @@ async function save({ name, type }, content) {
     }
 }
 
+// A file which cannot be read is treated like one which is not an export.
+async function readFile(file) {
+    const text = file.size <= MAX_IMPORT ? await file.text().catch(() => '') : '';
+    return { type: 'import', text };
+}
+
 function startToast(id) {
     if (id !== toast.id) {
         clearTimeout(toast.timer);
@@ -129,6 +139,11 @@ function listen() {
             input.focus();
             return;
         }
+        const chooser = event.target.closest('[data-file]');
+        if (chooser) {
+            document.getElementById(chooser.dataset.file).click();
+            return;
+        }
         const { action, arg = '' } = event.target.closest('[data-action]')?.dataset ?? {};
         if (action) {
             sendAction({ type: 'action', name: action, arg });
@@ -146,6 +161,15 @@ function listen() {
 
     root.addEventListener('change', event => {
         const input = event.target;
+        if (input.type === 'file') {
+            const [file] = input.files;
+            if (file) {
+                send(() => readFile(file));
+            }
+            // Otherwise the same file could not be chosen again.
+            input.value = '';
+            return;
+        }
         if (input.dataset.change) {
             // The input for the date to jump to has no name. It keeps an incomplete date, which the app ignores.
             if (input.name) {
@@ -197,6 +221,7 @@ export async function start() {
             hash: location.hash,
             address: location.href.split(/[?#]/)[0],
             languages: (navigator.languages?.length ? navigator.languages : [navigator.language]).join(','),
+            build,
             ...data,
         });
     } catch (error) {

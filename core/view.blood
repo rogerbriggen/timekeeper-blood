@@ -55,6 +55,10 @@ pub fn render(s: State) -> Page {
             body = settings_page(s, k)
             k.t.nav_settings.clone()
         }
+        .About => {
+            body = about_page(s, k)
+            k.t.about.clone()
+        }
         .Add => {
             body = add_page(s, k)
             k.t.add_timestamp.clone()
@@ -72,7 +76,7 @@ priv fn shell(s: State, k: Look, body: str) -> str {
     let out = "<div class='shell'><nav class='tabs' aria-label='${esc(k.t.main_navigation)}'>"
     out.push(tab("#/", "\u{25f7}", k.t.nav_time, time))
     out.push(tab("#/export", "\u{21e9}", k.t.nav_export, s.route == .Export))
-    out.push(tab("#/settings", "\u{2699}", k.t.nav_settings, s.route == .Settings))
+    out.push(tab("#/settings", "\u{2699}", k.t.nav_settings, s.route == .Settings || s.route == .About))
     out.push("</nav><main>")
     if s.update_available {
         out.push("<div class='banner' role='status'><span>${esc(k.t.update_available)}</span>")
@@ -110,6 +114,7 @@ priv fn problem_text(problem: Problem, t: Texts) -> str {
         .Save => t.error_save.clone()
         .Changed => t.error_changed.clone()
         .Export => t.error_export.clone()
+        .Import => t.error_import.clone()
         .LinkDate => t.add_invalid_date.clone()
         .LinkTime => t.add_invalid_time.clone()
         .LinkDateWithoutTime => t.add_date_without_time.clone()
@@ -452,8 +457,40 @@ priv fn export_page(s: State, k: Look) -> str {
     out.push("</fieldset>${alert(s.form.problem, k)}")
     if !s.form.done.is_empty() { out.push("<p class='success' role='status'>${esc(fill(t.exported, [s.form.done.clone()]))}</p>") }
     out.push("<button type='submit' class='button primary'>${esc(t.export_button)}</button></form>")
+    out.push(import_card(s.imported, k))
     out.push("<p class='hint'>${esc(t.local_data)}</p>")
     out
+}
+
+/// `data-file` opens the input with this id, whose own look cannot be changed.
+priv fn import_card(state: ImportState, k: Look) -> str {
+    let t = k.t
+    let out = "<section class='card import' aria-labelledby='import-title'><h2 id='import-title'>${esc(t.import_title)}</h2>"
+    out.push("<p class='hint'>${esc(t.import_hint)}</p>")
+    out.push("<input type='file' id='import-file' accept='.json,application/json' hidden>")
+    match state {
+        .Ready(plan) => {
+            out.push("<p class='import-plan' role='status'>${esc(fill(t.import_plan, ["${plan.added}", "${plan.changed}", "${plan.kept}"]))}</p>")
+            if plan.bad > 0 { out.push("<p class='error'>${esc(fill(t.import_bad, ["${plan.bad}"]))}</p>") }
+            if plan.incoming.is_empty() {
+                out.push("<p>${esc(t.import_nothing)}</p>${choose_button(t)}")
+            } else {
+                out.push("<div class='actions'><button type='button' class='button primary' data-action='import'>${esc(t.import_button)}</button>")
+                out.push("<button type='button' class='button' data-action='import-cancel'>${esc(t.cancel)}</button></div>")
+            }
+        }
+        .Done { added, changed } => {
+            out.push("<p class='success' role='status'>${esc(fill(t.import_done, ["$added", "$changed"]))}</p>${choose_button(t)}")
+        }
+        .Failed(problem) => out.push("${alert(.Some(problem), k)}${choose_button(t)}")
+        .Idle => out.push(choose_button(t))
+    }
+    out.push("</section>")
+    out
+}
+
+priv fn choose_button(t: Texts) -> str {
+    "<button type='button' class='button' data-file='import-file'>${esc(t.import_choose)}</button>"
 }
 
 priv fn settings_page(s: State, k: Look) -> str {
@@ -489,5 +526,31 @@ priv fn settings_page(s: State, k: Look) -> str {
     out.push("<p class='hint link-limit'>${esc(link_limit(t))}</p><p>${esc(t.inactive_link_text)}</p>")
     out.push("<p><code class='inactive-link'>$link?inactive=true</code></p><p class='hint'>${esc(t.ios_storage_hint)}</p></section>")
     out.push("<p class='hint'>${esc(t.local_data)}</p>")
+    out.push("<p><a class='button about-link' href='#/about'>${esc(t.about)}</a></p>")
+    out
+}
+
+priv const REPOSITORY: str = "https://github.com/rogerbriggen/timekeeper-blood"
+
+priv fn about_page(s: State, k: Look) -> str {
+    let t = k.t
+    let b = s.build
+    let out = "<h1 tabindex='-1'>${esc(t.about)}</h1><section class='card about'>"
+    out.push("<img class='logo' src='favicon.svg' width='128' height='128' alt=''><p class='app-name'>Timekeeper</p><p>${esc(t.about_text)}</p>")
+    let known = !b.version.is_empty()
+    let unknown = esc(t.about_unknown)
+    out.push("<dl class='facts'><div><dt>${esc(t.about_version)}</dt><dd class='version'>${if known { esc(b.version) } else { unknown.clone() }}</dd></div>")
+    let time = if known { "${k.l.short_date(b.time.day())} ${k.l.time(b.time.minute())}" } else { t.about_unknown.clone() }
+    out.push("<div><dt>${esc(t.about_built)}</dt><dd class='build-date'>${esc(time)}</dd></div><div><dt>${esc(t.about_commit)}</dt><dd class='commit'>")
+    if b.commit.len() >= 7 && b.commit.is_ascii() {
+        let commit = esc(b.commit)
+        out.push("<a href='$REPOSITORY/commit/$commit' target='_blank' rel='noopener'><code title='$commit'>${esc(b.commit[..7])}</code></a>")
+        if b.is_changed { out.push(" (${esc(t.about_changed)})") }
+    } else {
+        out.push(unknown)
+    }
+    out.push("</dd></div></dl><p>Copyright \u{a9} 2026 Roger Briggen<br>")
+    out.push("<a href='$REPOSITORY/blob/main/LICENSE' target='_blank' rel='noopener'>${esc(t.about_license)}</a></p></section>")
+    out.push("<p><a class='button' href='#/settings'>${esc(t.nav_settings)}</a></p>")
     out
 }

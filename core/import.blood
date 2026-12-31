@@ -1,0 +1,73 @@
+/// Takes over the entries of a JSON export, of this app or of the original Timekeeper.
+namespace timekeeper
+
+/// An entry to store, and the time of the stored version which it replaces, 0 if there is none.
+pub struct Incoming { pub entry: Entry, pub expected: i64 }
+
+pub struct ImportPlan {
+    pub incoming: Vec<Incoming>
+    pub added: u64
+    pub changed: u64
+    /// Already here in the same or a newer version.
+    pub kept: u64
+    /// Damaged ones, which are left out.
+    pub bad: u64
+}
+
+pub enum ImportState {
+    Idle
+    /// Waits for the user, who sees what would happen.
+    Ready(ImportPlan)
+    Done { added: u64, changed: u64 }
+    Failed(Problem)
+}
+
+/// Compares the file with the current entries. `.None` if it is not an export.
+pub fn plan_import(file: [u8], current: Vec<Entry>) -> Option<ImportPlan> {
+    (try read_file(file, current)).ok() ?? .None
+}
+
+priv fn read_file(file: [u8], current: Vec<Entry>) -> Option<ImportPlan> fails { std.json.Bad } {
+    let at = std.json.Cursor.new(file)
+    if at.i64_or("formatVersion", 0)? != 1 { return .None }
+    let .Some(list) = at.opt_field("entries")? else { return .None }
+
+    let here: Map<str, i64> = Map.with_capacity(current.len())
+    for e in current { let _ = here.put(e.id.clone(), e.modified) }
+
+    let bad: u64 = 0
+    let kept: u64 = 0
+    // The newest version, should an entry be in the file more than once.
+    let found: Map<str, Entry> = Map.new()
+    let items = list
+    while items.next_elem()? is .Some(item) {
+        // The original could write entries which are deleted.
+        if (try item.bool_or("isDeleted", false)).ok() ?? false { continue }
+        match read_entry(item) {
+            .None => bad += 1
+            .Some(entry) => {
+                let known = if found.get_view(entry.id) is .Some(other) { other.modified } else { here.lookup(entry.id) ?? -1 }
+                if entry.modified > known {
+                    let _ = found.put(entry.id.clone(), entry)
+                } else {
+                    kept += 1
+                }
+            }
+        }
+    }
+
+    let plan = ImportPlan { incoming: [], added: 0, changed: 0, kept, bad }
+    for entry in found.values() {
+        match here.lookup(entry.id) {
+            .Some(expected) => {
+                plan.changed += 1
+                plan.incoming.push(Incoming { entry: entry.clone(), expected })
+            }
+            .None => {
+                plan.added += 1
+                plan.incoming.push(Incoming { entry: entry.clone(), expected: 0 })
+            }
+        }
+    }
+    .Some(plan)
+}

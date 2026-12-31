@@ -19,6 +19,7 @@ pub enum Route {
     Month(Option<i64>)
     Export
     Settings
+    About
     Add
     NotFound
 }
@@ -34,6 +35,7 @@ pub enum Problem {
     Save
     Changed
     Export
+    Import
     LinkDate
     LinkTime
     LinkDateWithoutTime
@@ -84,6 +86,7 @@ priv enum Change {
     Settings(Settings)
     /// An entry which a link adds without asking, and the times of such entries.
     Link { entry: Entry, times: Vec<i64> }
+    Import(ImportPlan)
 }
 
 /// What happens as soon as the change is stored.
@@ -104,6 +107,17 @@ priv fn Effects.none() -> Effects {
     Effects { go: "", replace: false, focus: false, write: "", file: "", copy: "", update: false }
 }
 
+/// What the build script knows about this version of the app.
+pub struct Build {
+    /// Empty if the app was not made by the build script.
+    pub version: str
+    pub commit: str
+    /// The files were not the same as in the commit.
+    pub is_changed: bool
+    /// In the time zone of the device.
+    pub time: Stamp
+}
+
 pub struct State {
     pub entries: Vec<Entry>
     pub settings: Settings
@@ -119,6 +133,8 @@ pub struct State {
     pub problem: Option<Problem>
     pub add: AddState
     pub form: ExportForm
+    pub imported: ImportState
+    pub build: Build
     pub workday: str
     pub workday_wrong: bool
     pub copied: Option<bool>
@@ -154,6 +170,8 @@ pub fn State.new() -> State {
         problem: .None
         add: .Adding
         form: ExportForm { first: "", last: "", format: .Excel, problem: .None, done: "" }
+        imported: .Idle
+        build: Build { version: "", commit: "", is_changed: false, time: Stamp { local: 0, offset: 0 } }
         workday: ""
         workday_wrong: false
         copied: .None
@@ -188,6 +206,7 @@ pub fn State.handle(mut s: State, event: [u8], moment: Moment) -> str needs { Zo
         "stored" => s.finish_pending(flag_of(at, "ok"), flag_of(at, "changed"))
         "saved" => s.finish_file(text_of(at, "name"), flag_of(at, "ok"), flag_of(at, "cancelled"))
         "copied" => s.copied = .Some(flag_of(at, "ok"))
+        "import" => s.read_import(text_of(at, "text"))
         "toast-end" => s.end_toast(text_of(at, "id"))
         "update-available" => s.update_available = true
         _ => {}
@@ -218,6 +237,15 @@ priv fn State.output(s: State) -> str {
 priv fn State.load(mut s: State, at: std.json.Cursor) needs { Zone } {
     s.preferred = text_of(at, "languages")
     s.address = text_of(at, "address")
+    if (try at.opt_field("build")).ok() is .Some(.Some(build)) {
+        let ms = (try build.i64_or("time", 0)).ok() ?? 0
+        s.build = Build {
+            version: text_of(build, "version")
+            commit: text_of(build, "commit")
+            is_changed: flag_of(build, "isChanged")
+            time: stamp_at(ms / 60_000)
+        }
+    }
     s.read_data(at)
     s.open_route(text_of(at, "hash"))
     s.effects.focus = false
@@ -270,6 +298,7 @@ priv fn State.open_route(mut s: State, hash: str) needs { Zone } {
             "month" => .Month(day)
             "export" => .Export
             "settings" => .Settings
+            "about" => .About
             "add" => .Add
             _ => .NotFound
         }
@@ -282,6 +311,7 @@ priv fn State.reset_page(mut s: State) {
     s.dialog = .None
     s.problem = .None
     s.copied = .None
+    s.imported = .Idle
     s.workday = format_duration(s.settings.workday)
     s.workday_wrong = false
     let month = month_of(s.now.today)
@@ -421,6 +451,16 @@ priv fn State.store(mut s: State, move pending: Pending) {
             // Another window can have counted a link in the meantime. Then nothing is stored.
             out.push(",\"linksBefore\":${numbers(s.link_times)},\"links\":${numbers(times)}")
         }
+        .Import(plan) => {
+            out.push("\"entries\":[")
+            let first = true
+            for item in plan.incoming {
+                if !first { out.push(",") }
+                first = false
+                out.push("{\"id\":${json_text(item.entry.id)},\"expected\":${item.expected},\"entry\":${entry_json(item.entry)}}")
+            }
+            out.push("]")
+        }
     }
     out.push("}")
     if !valid {
@@ -457,6 +497,7 @@ priv fn State.finish_pending(mut s: State, ok: bool, changed: bool) needs { Zone
         // If the link could not be counted, there would be no limit; asking loses nothing.
         match done.change {
             .Link { entry, times: _ } => s.add = .Confirm(entry.clone())
+            .Import(_) => s.imported = .Failed(if changed { .Changed } else { .Save })
             _ => s.fail(if changed { .Changed } else { .Save })
         }
         return
@@ -473,6 +514,7 @@ priv fn State.finish_pending(mut s: State, ok: bool, changed: bool) needs { Zone
             s.put(entry)
             s.link_times = times
         }
+        .Import(plan) => s.take_over(plan)
     }
     s.dialog = .None
     s.problem = .None
@@ -515,6 +557,8 @@ priv fn State.act(mut s: State, name: str, arg: str, at: std.json.Cursor) needs 
         "toast-undo" => s.undo(arg)
         "toast-close" => s.end_toast(arg)
         "confirm" => s.confirm_link()
+        "import" => s.confirm_import()
+        "import-cancel" => s.imported = .Idle
         "preset" => s.apply_preset(arg)
         "export" => s.export_form()
         "month-pdf" => s.export_month()
@@ -831,4 +875,34 @@ priv fn State.finish_file(mut s: State, name: str, ok: bool, cancelled: bool) {
     } else {
         s.show_toast(fill(s.texts().exported, [name.clone()]), .None)
     }
+}
+
+// --- Import ---
+
+/// Only shows what would happen; the user confirms it.
+priv fn State.read_import(mut s: State, text: str) {
+    if s.route != .Export || s.pending is .Some(_) { return }
+    s.imported = match plan_import(std.bytes.of_str(text), s.entries) {
+        .Some(plan) => .Ready(plan)
+        .None => .Failed(.Import)
+    }
+}
+
+priv fn State.confirm_import(mut s: State) {
+    match move std.mem.replace(mut s.imported, .Idle) {
+        .Ready(plan) => {
+            if !plan.incoming.is_empty() {
+                s.store(Pending { change: .Import(plan), text: "", undo: .None, go: "", replace: false })
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn State.take_over(mut s: State, move plan: ImportPlan) {
+    let replaced: Set<str> = Set.new()
+    for item in plan.incoming { let _ = replaced.insert(item.entry.id.clone()) }
+    s.entries.retain { e => !replaced.contains(e.id) }
+    for item in plan.incoming { s.entries.push(item.entry.clone()) }
+    s.imported = .Done { added: plan.added, changed: plan.changed }
 }

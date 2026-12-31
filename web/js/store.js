@@ -59,6 +59,18 @@ export const write = change => transaction('readwrite', (tx, result) => {
         return;
     }
 
+    if (change.entries) {
+        entries.getAll().onsuccess = ({ target: { result: stored } }) => {
+            const times = new Map(stored.map(entry => [entry.id, Date.parse(entry.modifiedAt)]));
+            const isCurrent = change.entries.every(({ id, expected }) => (times.get(id) ?? 0) === expected);
+            result(isCurrent);
+            if (isCurrent) {
+                change.entries.forEach(({ entry }) => entries.put(entry));
+            }
+        };
+        return;
+    }
+
     entries.get(change.id).onsuccess = ({ target: { result: stored } }) => {
         meta.get('links').onsuccess = ({ target: { result: links } }) => {
             const isCurrent = (stored ? Date.parse(stored.modifiedAt) : 0) === change.expected

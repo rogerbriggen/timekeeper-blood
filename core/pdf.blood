@@ -1,0 +1,471 @@
+/// The days of a period as an A4 report. Coordinates are in points from the bottom left corner.
+namespace timekeeper
+
+priv const PAGE_WIDTH: f64 = 595.28
+priv const PAGE_HEIGHT: f64 = 841.89
+priv const MARGIN: f64 = 40.0
+priv const CONTENT_WIDTH: f64 = 515.28
+
+priv const SIZE: f64 = 9.0
+priv const LEADING: f64 = 11.0
+priv const CELL_PADDING: f64 = 4.0
+priv const ROW_PADDING: f64 = 3.5
+priv const TITLE_SIZE: f64 = 16.0
+priv const FOOTER_SIZE: f64 = 8.0
+priv const FOOTER_BASELINE: f64 = 28.0
+priv const BODY_BOTTOM: f64 = 46.0
+
+priv const BLACK: f64 = 0.0
+priv const QUIET: f64 = 0.55
+
+priv const DATE_COLUMN: u64 = 0
+priv const TIMES_COLUMN: u64 = 1
+priv const NOTE_COLUMN: u64 = 2
+priv const FIRST_NUMBER_COLUMN: u64 = 3
+priv const COLUMNS: u64 = 6
+
+// A Vec<Vec<u8>> below is a text in the encoding of the fonts, as a list of words or of lines.
+
+priv struct Row {
+    cells: Vec<Vec<Vec<u8>>>
+    font: Font
+    gray: f64
+    starts_week: bool
+    weekday: Vec<u8>
+    total: bool
+}
+
+/// A row whose words are distributed to lines.
+priv struct Block { row: Row, lines: Vec<Vec<Vec<u8>>>, count: u64 }
+
+priv fn Block.height(b: Block) -> f64 { b.count.to_f64() * LEADING + 2.0 * ROW_PADDING }
+
+priv struct Report {
+    pages: Vec<Vec<u8>>
+    widths: Vec<f64>
+    weekday_width: f64
+    header: Vec<Vec<Vec<u8>>>
+    y: f64
+    page_has_rows: bool
+}
+
+pub struct ReportInfo {
+    pub title: str
+    /// Local time in minutes since 1970-01-01, and the distance from UTC.
+    pub created: Stamp
+}
+
+pub fn export_pdf(period: Period, info: ReportInfo, t: Texts, l: Locale) -> Vec<u8> {
+    let rows: Vec<Row> = []
+    for d in period.days { rows.push(day_row(d, t, l)) }
+    rows.push(total_row(period, t))
+
+    let report = Report { pages: [], widths: [], weekday_width: 0.0, header: [], y: 0.0, page_has_rows: false }
+    report.measure(period, rows, t, l)
+
+    let blocks: Vec<Block> = []
+    for row in move rows { blocks.push(report.lay_out(row)) }
+
+    let omitted: Vec<Vec<u8>> = []
+    let inactive = period.inactive_count()
+    if inactive > 0 {
+        omitted = wrap(words(fill(t.pdf_inactive_omitted, ["$inactive"])), .Regular, FOOTER_SIZE, CONTENT_WIDTH)
+    }
+    let last = blocks.len() - 1
+    let after_table = blocks[last].height()
+    if !omitted.is_empty() { after_table += omitted.len().to_f64() * LEADING + 4.0 }
+
+    report.new_page()
+    report.draw_title(info.title)
+    report.draw_header()
+    let body = PAGE_HEIGHT - MARGIN - report.header_height() - BODY_BOTTOM
+    for i in 0..last {
+        // The last day moves to the next page together with the total, if both fit there.
+        let height = blocks[i].height()
+        let needed = if i + 1 == last { height + after_table } else { height }
+        report.draw_row(blocks[i], if needed <= body { needed } else { height }, body)
+    }
+    report.draw_row(blocks[last], std.f64.min(after_table, body), body)
+
+    report.y -= 4.0
+    for line in omitted {
+        if report.y - LEADING < BODY_BOTTOM { report.new_page() }
+        report.y -= LEADING
+        report.text(.Regular, FOOTER_SIZE, MARGIN, report.y + 3.0, line, QUIET)
+    }
+    report.draw_footers(info, t, l)
+    write_document(report.pages, info, l.tag)
+}
+
+/// The words of a cell; a word is not broken unless it is wider than its column.
+priv fn day_row(d: Day, t: Texts, l: Locale) -> Row {
+    let times: Vec<str> = []
+    let i: u64 = 0
+    while i < d.stamps.len() {
+        let start = l.time(d.stamps[i].minute())
+        if i + 1 < d.stamps.len() {
+            times.push("$start\u{2013}${l.time(d.stamps[i + 1].minute())}")
+        } else {
+            times.push("$start\u{2013} ${state_text(d.state, t)}")
+        }
+        i += 2
+    }
+    for e in d.amounts { times.push(format_signed(e.amount())) }
+
+    let notes: Vec<str> = []
+    for e in d.stamps { push_note(mut notes, e.note) }
+    for e in d.amounts { push_note(mut notes, e.note) }
+
+    let empty = d.count() == 0
+    let quiet = empty && (!d.due || d.target == 0)
+    let due = d.due && !quiet
+    let cells: Vec<Vec<Vec<u8>>> = [
+        [encode_text(l.short_date(d.day))]
+        words(std.text.join(times, ", "))
+        words(std.text.join(notes, "; "))
+        if quiet { [] } else { words(format_duration(d.worked)) }
+        if due { words(format_duration(d.target)) } else { [] }
+        if due { words(format_signed(d.worked - d.target)) } else { [] }
+    ]
+    Row {
+        cells
+        font: .Regular
+        gray: if quiet { QUIET } else { BLACK }
+        starts_week: weekday(d.day) == 0
+        weekday: encode_text(l.weekday_short(weekday(d.day)))
+        total: false
+    }
+}
+
+priv fn push_note(mut notes: Vec<str>, note: str) {
+    let text = note.trim()
+    if !text.is_empty() && !notes.contains(text) { notes.push(text) }
+}
+
+priv fn total_row(period: Period, t: Texts) -> Row {
+    let cells: Vec<Vec<Vec<u8>>> = [
+        words(t.total)
+        []
+        []
+        words(format_duration(period.worked()))
+        words(format_duration(period.due_target()))
+        words(format_signed(period.difference() ?? 0))
+    ]
+    Row { cells, font: .Bold, gray: BLACK, starts_week: false, weekday: [], total: true }
+}
+
+priv fn words(text: str) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let word: Vec<u8> = []
+    for c in encode_text(text) {
+        if c != ' ' {
+            word.push(c)
+        } else if !word.is_empty() {
+            out.push(std.mem.take(mut word))
+        }
+    }
+    if !word.is_empty() { out.push(word) }
+    out
+}
+
+priv fn line_width(line: Vec<Vec<u8>>, font: Font, size: f64) -> f64 {
+    let sum = 0.0
+    for word in line { sum += font.width(word, size) }
+    if line.len() > 1 { sum += (line.len() - 1).to_f64() * font.width([' '], size) }
+    sum
+}
+
+priv fn wrap(source: Vec<Vec<u8>>, font: Font, size: f64, width: f64) -> Vec<Vec<u8>> {
+    let lines: Vec<Vec<u8>> = []
+    let line: Vec<u8> = []
+    for word in source {
+        let candidate = line.clone()
+        if !candidate.is_empty() { candidate.push(' ') }
+        candidate.append_copy(word)
+        if font.width(candidate, size) <= width {
+            line = candidate
+        } else {
+            if !line.is_empty() { lines.push(std.mem.take(mut line)) }
+            let rest = word.clone()
+            while rest.len() > 1 && font.width(rest, size) > width {
+                let length: u64 = 1
+                while length < rest.len() && font.width(rest.view_of()[..length + 1], size) <= width { length += 1 }
+                lines.push(rest.view_of()[..length].to_vec())
+                rest = rest.view_of()[length..].to_vec()
+            }
+            line = rest
+        }
+    }
+    if !line.is_empty() { lines.push(line) }
+    lines
+}
+
+priv fn Report.measure(mut r: Report, period: Period, rows: Vec<Row>, t: Texts, l: Locale) {
+    let titles: Vec<str> = [
+        t.date.clone(), t.pdf_times.clone(), t.note.clone(), t.worked.clone(), t.target.clone(), t.difference.clone(),
+    ]
+    for i in 0..7u64 {
+        r.weekday_width = std.f64.max(r.weekday_width, Font.Regular.width(encode_text(l.weekday_short(i)), SIZE) + CELL_PADDING)
+    }
+    let date_width = 0.0
+    for d in period.days { date_width = std.f64.max(date_width, Font.Regular.width(encode_text(l.short_date(d.day)), SIZE)) }
+
+    r.widths = [std.f64.min(r.weekday_width + date_width + 2.0 * CELL_PADDING, 140.0), 0.0, 0.0]
+    let rest = CONTENT_WIDTH - r.widths[DATE_COLUMN]
+    for i in FIRST_NUMBER_COLUMN..COLUMNS {
+        let widest = Font.Bold.width(encode_text(titles[i]), SIZE)
+        for row in rows { widest = std.f64.max(widest, line_width(row.cells[i], .Bold, SIZE)) }
+        let width = std.f64.min(std.f64.max(widest + 2.0 * CELL_PADDING, 38.0), 70.0)
+        r.widths.push(width)
+        rest -= width
+    }
+
+    // Always wide enough for the two slices of a normal day. Longer content, like a correction after them,
+    // only widens the column as long as this leaves half of the room to the notes.
+    let sample = l.time(22 * 60 + 58)
+    let two_slices = line_width(words("$sample\u{2013}$sample, $sample\u{2013}$sample"), .Regular, SIZE) + 2.0 * CELL_PADDING
+    let longest = two_slices
+    for row in rows {
+        longest = std.f64.max(longest, line_width(row.cells[TIMES_COLUMN], .Regular, SIZE) + 2.0 * CELL_PADDING)
+    }
+    let limit = std.f64.min(std.f64.max(two_slices, rest * 0.5), rest * 0.68)
+    r.widths[TIMES_COLUMN] = std.f64.min(longest, limit)
+    r.widths[NOTE_COLUMN] = rest - r.widths[TIMES_COLUMN]
+
+    for i in 0..COLUMNS { r.header.push(wrap(words(titles[i]), .Bold, SIZE, r.widths[i] - 2.0 * CELL_PADDING)) }
+}
+
+priv fn Report.header_height(r: Report) -> f64 {
+    let lines: u64 = 1
+    for cell in r.header { lines = std.num.max(lines, cell.len()) }
+    lines.to_f64() * LEADING + 2.0 * ROW_PADDING
+}
+
+priv fn Report.lay_out(r: Report, move row: Row) -> Block {
+    let lines: Vec<Vec<Vec<u8>>> = []
+    let count: u64 = 1
+    for i in 0..COLUMNS {
+        let width = r.widths[i]
+        if i == DATE_COLUMN {
+            // The label of the total may use the empty columns next to it, and the date shares its column with
+            // the weekday.
+            width = if row.total { width + r.widths[TIMES_COLUMN] + r.widths[NOTE_COLUMN] } else { width - r.weekday_width }
+        }
+        let cell = wrap(row.cells[i], row.font, SIZE, width - 2.0 * CELL_PADDING)
+        count = std.num.max(count, cell.len())
+        lines.push(cell)
+    }
+    Block { row, lines, count }
+}
+
+priv fn Report.new_page(mut r: Report) {
+    let continuation = !r.pages.is_empty()
+    r.pages.push([])
+    r.y = PAGE_HEIGHT - MARGIN
+    r.page_has_rows = false
+    if continuation { r.draw_header() }
+}
+
+priv fn Report.draw_title(mut r: Report, title: str) {
+    let lines = wrap(words(title), .Bold, TITLE_SIZE, CONTENT_WIDTH)
+    for i in 0..std.num.min(lines.len(), 3) {
+        r.text(.Bold, TITLE_SIZE, MARGIN, r.y - TITLE_SIZE + 2.0, lines[i], BLACK)
+        r.y -= TITLE_SIZE + 4.0
+    }
+    r.y -= 8.0
+}
+
+priv fn Report.draw_header(mut r: Report) {
+    let height = r.header_height()
+    r.put("0.92 g ${decimal(MARGIN)} ${decimal(r.y - height)} ${decimal(CONTENT_WIDTH)} ${decimal(height)} re f\n")
+    let x = MARGIN
+    for i in 0..COLUMNS {
+        let cell = r.header[i].clone()
+        for line in 0..cell.len() {
+            r.cell(.Bold, x, r.widths[i], r.baseline(line), cell[line], i >= FIRST_NUMBER_COLUMN, BLACK)
+        }
+        x += r.widths[i]
+    }
+    r.y -= height
+    r.line(0.8, 0.3)
+}
+
+/// `needed` is the height which has to be free so that the row does not start a new page, `body` the space
+/// for rows on a page after the first one.
+priv fn Report.draw_row(mut r: Report, block: Block, needed: f64, body: f64) {
+    if r.y - needed < BODY_BOTTOM && needed <= body { r.new_page() }
+    let first: u64 = 0
+    while first < block.count {
+        let fitting = std.num.max(((r.y - BODY_BOTTOM - 2.0 * ROW_PADDING) / LEADING).to_i64(), 0).to_u64()
+        let remaining = block.count - first
+        // Rows are only split if they are higher than a page. A page without rows takes at least one line, so
+        // that the loop always ends.
+        if fitting < remaining && (block.height() <= body || fitting < 3) && r.page_has_rows {
+            r.new_page()
+        } else {
+            let count = std.num.min(std.num.max(fitting, 1), remaining)
+            r.draw_lines(block, first, count)
+            first += count
+        }
+    }
+}
+
+priv fn Report.draw_lines(mut r: Report, block: Block, first: u64, count: u64) {
+    if block.row.total {
+        r.line(1.2, 0.0)
+    } else if block.row.starts_week && r.page_has_rows && first == 0 {
+        r.line(1.0, 0.45)
+    }
+
+    let x = MARGIN
+    for i in 0..COLUMNS {
+        let left = x
+        let width = r.widths[i]
+        if i == DATE_COLUMN && !block.row.total {
+            if first == 0 {
+                r.text(block.row.font, SIZE, x + CELL_PADDING, r.baseline(0), block.row.weekday, block.row.gray)
+            }
+            left += r.weekday_width
+            width -= r.weekday_width
+        }
+        for line in first..std.num.min(first + count, block.lines[i].len()) {
+            let baseline = r.baseline(line - first)
+            r.cell(block.row.font, left, width, baseline, block.lines[i][line], i >= FIRST_NUMBER_COLUMN, block.row.gray)
+        }
+        x += r.widths[i]
+    }
+
+    r.y -= count.to_f64() * LEADING + 2.0 * ROW_PADDING
+    r.page_has_rows = true
+    if !block.row.total { r.line(0.4, 0.82) }
+}
+
+priv fn Report.baseline(r: Report, line: u64) -> f64 { r.y - ROW_PADDING - line.to_f64() * LEADING - SIZE + 0.8 }
+
+priv fn Report.cell(mut r: Report, font: Font, x: f64, width: f64, baseline: f64, text: [u8], right: bool, gray: f64) {
+    let left = if right { x + width - CELL_PADDING - font.width(text, SIZE) } else { x + CELL_PADDING }
+    r.text(font, SIZE, left, baseline, text, gray)
+}
+
+priv fn Report.draw_footers(mut r: Report, info: ReportInfo, t: Texts, l: Locale) {
+    let time = "${l.short_date(info.created.day())} ${l.time(info.created.minute())}"
+    let created = encode_text(fill(t.pdf_created, [time]))
+    let count = r.pages.len()
+    for i in 0..count {
+        let number = encode_text(fill(t.pdf_page, ["${i + 1}", "$count"]))
+        let right = PAGE_WIDTH - MARGIN - Font.Regular.width(number, FOOTER_SIZE)
+        push_text(mut r.pages[i], .Regular, FOOTER_SIZE, MARGIN, FOOTER_BASELINE, created, QUIET)
+        push_text(mut r.pages[i], .Regular, FOOTER_SIZE, right, FOOTER_BASELINE, number, QUIET)
+    }
+}
+
+/// A horizontal line over the whole width.
+priv fn Report.line(mut r: Report, thickness: f64, gray: f64) {
+    let y = decimal(r.y)
+    r.put("${decimal(gray)} G ${decimal(thickness)} w ${decimal(MARGIN)} $y m ${decimal(MARGIN + CONTENT_WIDTH)} $y l S\n")
+}
+
+priv fn Report.text(mut r: Report, font: Font, size: f64, x: f64, y: f64, text: [u8], gray: f64) {
+    let page = r.pages.len() - 1
+    push_text(mut r.pages[page], font, size, x, y, text, gray)
+}
+
+priv fn Report.put(mut r: Report, operation: str) {
+    let page = r.pages.len() - 1
+    r.pages[page].push_str(operation)
+}
+
+priv fn push_text(mut out: Vec<u8>, font: Font, size: f64, x: f64, y: f64, text: [u8], gray: f64) {
+    let name = match font {
+        .Regular => "F1"
+        .Bold => "F2"
+    }
+    out.push_str("BT ${decimal(gray)} g /$name ${decimal(size)} Tf ${decimal(x)} ${decimal(y)} Td (")
+    for c in text {
+        if c == '(' || c == ')' || c == '\\' { out.push('\\') }
+        out.push(c)
+    }
+    out.push_str(") Tj ET\n")
+}
+
+/// At most three decimals and never an exponent, which PDF does not know.
+priv fn decimal(x: f64) -> str {
+    let negative = x < 0.0
+    let thousandths = ((if negative { 0.0 - x } else { x }) * 1000.0 + 0.5).to_i64()
+    let rest = thousandths % 1000
+    let text = "${thousandths / 1000}"
+    if rest != 0 {
+        let digits = if rest < 100 { "0${two(rest)}" } else { "$rest" }
+        let end = digits.len()
+        while digits.byte(end - 1) == '0' { end -= 1 }
+        text.push(".")
+        text.push(digits[..end])
+    }
+    if negative && thousandths != 0 { "-$text" } else { text }
+}
+
+priv const FIRST_PAGE_OBJECT: u64 = 6
+
+/// Assembles the objects and the cross reference table.
+priv fn write_document(pages: Vec<Vec<u8>>, info: ReportInfo, language: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let offsets: Vec<u64> = []
+    out.push_str("%PDF-1.7\n")
+    // The comment with bytes above 127 marks the file as binary.
+    for c in [0x25u8, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a] { out.push(c) }
+
+    let kids = ""
+    for i in 0..pages.len() { kids.push("${FIRST_PAGE_OBJECT + 2 * i} 0 R ") }
+    push_object(mut out, mut offsets, "<< /Type /Catalog /Pages 2 0 R /Lang ($language) /ViewerPreferences << /DisplayDocTitle true >> >>")
+    push_object(mut out, mut offsets, "<< /Type /Pages /Kids [ $kids] /Count ${pages.len()} >>")
+    for name in ["Helvetica", "Helvetica-Bold"] {
+        push_object(mut out, mut offsets, "<< /Type /Font /Subtype /Type1 /BaseFont /$name /Encoding /WinAnsiEncoding >>")
+    }
+
+    let date = iso(info.created.day()).replace("-", "")
+    let time = clock(info.created.minute()).replace(":", "")
+    let zone = offset_text(info.created.offset).replace(":", "'")
+    push_object(mut out, mut offsets, "<< /Title <${utf16_hex(info.title)}> /Producer (Timekeeper) /CreationDate (D:$date${time}00$zone') >>")
+
+    for i in 0..pages.len() {
+        let box = "[0 0 ${decimal(PAGE_WIDTH)} ${decimal(PAGE_HEIGHT)}]"
+        let content = FIRST_PAGE_OBJECT + 2 * i + 1
+        push_object(mut out, mut offsets, "<< /Type /Page /Parent 2 0 R /MediaBox $box /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents $content 0 R >>")
+
+        let stream = std.compress.deflate.deflate_zlib(pages[i])
+        offsets.push(out.len())
+        out.push_str("$content 0 obj\n<< /Length ${stream.len()} /Filter /FlateDecode >>\nstream\n")
+        out.append_copy(stream)
+        out.push_str("\nendstream\nendobj\n")
+    }
+
+    let xref = out.len()
+    out.push_str("xref\n0 ${offsets.len() + 1}\n0000000000 65535 f \n")
+    for offset in offsets {
+        let digits = "$offset"
+        out.push_str("${std.text.repeat("0", 10 - digits.len())}$digits 00000 n \n")
+    }
+    out.push_str("trailer\n<< /Size ${offsets.len() + 1} /Root 1 0 R /Info 5 0 R >>\nstartxref\n$xref\n%%EOF\n")
+    out
+}
+
+priv fn push_object(mut out: Vec<u8>, mut offsets: Vec<u64>, body: str) {
+    offsets.push(out.len())
+    out.push_str("${offsets.len()} 0 obj\n$body\nendobj\n")
+}
+
+/// UTF-16 with a byte order mark, as hexadecimal digits.
+priv fn utf16_hex(text: str) -> str {
+    let units: Vec<u8> = [0xfe, 0xff]
+    for c in text.chars() {
+        let code: u32 = c
+        if code > 0xffff {
+            let rest = code - 0x10000
+            units.push_u16_be((0xd800 + (rest >> 10)).to_u16())
+            units.push_u16_be((0xdc00 + (rest & 0x3ff)).to_u16())
+        } else {
+            units.push_u16_be(code.to_u16())
+        }
+    }
+    std.enc.hex_str(units)
+}

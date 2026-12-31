@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Timekeeper</title>
+    <meta name="theme-color" content="#f4f5f7" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#0e1116" media="(prefers-color-scheme: dark)">
+    <meta name="referrer" content="no-referrer">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Timekeeper">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <link rel="stylesheet" href="css/timekeeper.css">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" type="image/svg+xml" href="favicon.svg">
+    <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+    <link rel="modulepreload" href="js/app.js">
+    <link rel="preload" href="timekeeper.wasm" as="fetch" crossorigin>
+    <script type="module" src="js/main.js"></script>
+</head>
+
+<body>
+    <div id="app">
+        <div class="loading" role="progressbar" aria-label="Timekeeper"></div>
+    </div>
+
+    <div id="failure" role="alert" hidden>
+        <span lang="de">Es ist ein Fehler aufgetreten.</span>
+        <span lang="en">An unexpected error occurred.</span>
+        <button type="button" class="button reload">Neu laden / Reload</button>
+    </div>
+    <noscript>Timekeeper needs JavaScript and WebAssembly.</noscript>
+</body>
+
+</html>

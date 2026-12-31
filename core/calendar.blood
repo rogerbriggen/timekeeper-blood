@@ -1,0 +1,93 @@
+/// Dates and times as plain numbers: a day is the number of days since 1970-01-01, a time the
+/// minutes since midnight.
+namespace timekeeper
+
+/// Entries outside these years can neither be recorded nor opened. This also keeps all date
+/// arithmetic far away from the ends of the calendar.
+pub const MIN_YEAR: i32 = 1900
+pub const MAX_YEAR: i32 = 2200
+
+pub const DAY_MINUTES: i64 = 1440
+
+pub fn date_of(day: i64) -> std.time.Date { std.time.civil_from_days(day) }
+
+pub fn iso(day: i64) -> str { std.time.format_date(date_of(day)) }
+
+pub fn is_allowed_day(day: i64) -> bool {
+    let year = date_of(day).year
+    year >= MIN_YEAR && year <= MAX_YEAR
+}
+
+/// A day in the form `yyyy-MM-dd`, or `.None` if it does not exist or is not allowed.
+pub fn parse_day(text: str) -> Option<i64> {
+    let .Some(date) = (try std.time.parse_date(text)).ok() else { return .None }
+    let day = std.time.days_from_civil(date)
+    if is_allowed_day(day) { .Some(day) } else { .None }
+}
+
+/// Monday is 0, Sunday is 6.
+pub fn weekday(day: i64) -> u64 {
+    // 1970-01-01 was a Thursday.
+    (((day + 3) % 7 + 7) % 7).to_u64()
+}
+
+/// First and last day of a period, both inclusive.
+@derive(Copy, Eq, Show)
+pub struct Range { pub first: i64, pub last: i64 }
+
+/// Monday to Sunday.
+pub fn week_of(day: i64) -> Range {
+    let first = day - weekday(day).to_i64()
+    Range { first, last: first + 6 }
+}
+
+pub fn month_of(day: i64) -> Range {
+    let date = date_of(day)
+    let first = day - date.day.to_i64() + 1
+    Range { first, last: first + std.time.days_in_month(date.year, date.month).to_i64() - 1 }
+}
+
+pub fn year_of(day: i64) -> Range {
+    let january = std.time.days_from_civil(std.time.Date { year: date_of(day).year, month: 1, day: 1 })
+    let december = std.time.days_from_civil(std.time.Date { year: date_of(day).year, month: 12, day: 31 })
+    Range { first: january, last: december }
+}
+
+/// The day is cut to the length of the new month.
+pub fn add_months(day: i64, months: i64) -> i64 {
+    std.time.days_from_civil(std.time.add_months(date_of(day), months))
+}
+
+/// The ISO 8601 number of the week: week 1 contains the first Thursday of the year.
+pub fn week_number(day: i64) -> i64 {
+    let thursday = week_of(day).first + 3
+    (thursday - year_of(thursday).first) / 7 + 1
+}
+
+/// A time in the form `HH:mm`, `H:mm` or `HH:mm:ss` as minutes since midnight. Seconds are cut off.
+pub fn parse_time(text: str) -> Option<i64> {
+    let parts = text.split(":")
+    if parts.len() < 2 || parts.len() > 3 { return .None }
+    if parts.len() == 3 && (parts[0].len() != 2 || two_digits(parts[2], 59).is_none()) { return .None }
+    if parts[1].len() != 2 { return .None }
+    let .Some(hour) = two_digits(parts[0], 23) else { return .None }
+    let .Some(minute) = two_digits(parts[1], 59) else { return .None }
+    .Some(hour * 60 + minute)
+}
+
+priv fn two_digits(text: str, highest: i64) -> Option<i64> {
+    if text.len() == 0 || text.len() > 2 { return .None }
+    let value: i64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c < '0' || c > '9' { return .None }
+        value = value * 10 + (c - '0').to_i64()
+    }
+    if value <= highest { .Some(value) } else { .None }
+}
+
+/// `HH:mm`
+pub fn clock(minutes: i64) -> str { "${two(minutes / 60)}:${two(minutes % 60)}" }
+
+/// At least two digits.
+pub fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }

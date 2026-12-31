@@ -1,0 +1,118 @@
+/// The text form of durations in minutes. It does not depend on the language.
+namespace timekeeper
+
+priv const MAX_MINUTES: i64 = 2147483647
+
+/// For example `8:24`, `-0:30` or `+1:05`.
+pub fn format_duration(minutes: i64) -> str {
+    let size = if minutes < 0 { 0 - minutes } else { minutes }
+    let sign = if minutes < 0 { "-" } else { "" }
+    "$sign${size / 60}:${two(size % 60)}"
+}
+
+/// Like `format_duration`, but with a plus sign for a positive value.
+pub fn format_signed(minutes: i64) -> str {
+    let text = format_duration(minutes)
+    if minutes > 0 { "+$text" } else { text }
+}
+
+/// Accepts for example `1:30`, `-0:30`, `1.5`, `1,5`, `8`, `8h`, `1h 30m` and `30m`.
+pub fn parse_duration(text: str) -> Option<i64> {
+    let rest = text.trim()
+    if rest.is_empty() || rest.len() > 40 { return .None }
+
+    let negative = false
+    for minus in ["-", "\u{2212}"] {
+        if !negative && rest.starts_with(minus) {
+            negative = true
+            rest = rest[minus.len()..].trim_start()
+        }
+    }
+    if !negative && rest.starts_with("+") { rest = rest[1..].trim_start() }
+
+    let .Some(minutes) = parse_unsigned(rest) else { return .None }
+    if minutes > MAX_MINUTES { return .None }
+    .Some(if negative { 0 - minutes } else { minutes })
+}
+
+priv fn parse_unsigned(text: str) -> Option<i64> {
+    let scan = Scan { text: text.clone(), at: 0 }
+    let .Some(whole) = scan.number() else { return .None }
+
+    if scan.accept(':') {
+        let digits = scan.at
+        let .Some(minutes) = scan.number() else { return .None }
+        if scan.at - digits != 2 || minutes > 59 || !scan.at_end() { return .None }
+        return .Some(whole * 60 + minutes)
+    }
+
+    if scan.accept('.') || scan.accept(',') {
+        let .Some(part) = scan.fraction_of_hour() else { return .None }
+        scan.skip_spaces()
+        let _ = scan.accept_letter('h')
+        return if scan.at_end() { .Some(whole * 60 + part) } else { .None }
+    }
+
+    scan.skip_spaces()
+    if scan.at_end() { return .Some(whole * 60) }
+    if scan.accept_letter('m') { return if scan.at_end() { .Some(whole) } else { .None } }
+    if !scan.accept_letter('h') { return .None }
+
+    scan.skip_spaces()
+    if scan.at_end() { return .Some(whole * 60) }
+    let digits = scan.at
+    let .Some(minutes) = scan.number() else { return .None }
+    if scan.at - digits > 2 || minutes > 59 { return .None }
+    scan.skip_spaces()
+    let _ = scan.accept_letter('m')
+    if scan.at_end() { .Some(whole * 60 + minutes) } else { .None }
+}
+
+priv struct Scan { text: str, at: u64 }
+
+priv fn Scan.at_end(s: Scan) -> bool { s.at >= s.text.len() }
+
+priv fn Scan.peek(s: Scan) -> u8 { if s.at_end() { 0 } else { s.text.byte(s.at) } }
+
+priv fn Scan.accept(mut s: Scan, c: u8) -> bool {
+    if s.at_end() || s.peek() != c { return false }
+    s.at += 1
+    true
+}
+
+/// `c` has to be lower case.
+priv fn Scan.accept_letter(mut s: Scan, c: u8) -> bool { s.accept(c) || s.accept(c - 32) }
+
+priv fn Scan.skip_spaces(mut s: Scan) {
+    while s.peek() == ' ' || s.peek() == '\t' { s.at += 1 }
+}
+
+priv fn Scan.is_digit(s: Scan) -> bool { s.peek() >= '0' && s.peek() <= '9' }
+
+/// `.None` without a digit, or if the number is so large that the result could not be a duration.
+priv fn Scan.number(mut s: Scan) -> Option<i64> {
+    if !s.is_digit() { return .None }
+    let value: i64 = 0
+    while s.is_digit() {
+        value = value * 10 + (s.peek() - '0').to_i64()
+        if value > MAX_MINUTES { return .None }
+        s.at += 1
+    }
+    .Some(value)
+}
+
+/// Minutes for the digits after the decimal separator, rounded half up.
+priv fn Scan.fraction_of_hour(mut s: Scan) -> Option<i64> {
+    if !s.is_digit() { return .None }
+    let value: i64 = 0
+    let scale: i64 = 1
+    while s.is_digit() {
+        // More digits cannot change the minute, but could overflow.
+        if scale < 1_000_000_000_000_000 {
+            value = value * 10 + (s.peek() - '0').to_i64()
+            scale = scale * 10
+        }
+        s.at += 1
+    }
+    .Some((value * 120 + scale) / (scale * 2))
+}

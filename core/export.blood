@@ -1,0 +1,198 @@
+/// Raw data as CSV and JSON, and the reading and writing of what is stored in the browser.
+namespace timekeeper
+
+pub const UTF8_MARK: [u8; 3] = b"\xef\xbb\xbf"
+
+/// For example `+01:00`.
+pub fn offset_text(offset: i64) -> str {
+    let size = if offset < 0 { 0 - offset } else { offset }
+    let sign = if offset < 0 { "-" } else { "+" }
+    "$sign${clock(size)}"
+}
+
+/// Date and time of milliseconds since 1970, without a zone: `2026-12-24T13:30:45.123`.
+pub fn instant_text(ms: i64) -> str {
+    let in_day = ((ms % 86_400_000) + 86_400_000) % 86_400_000
+    let day = (ms - in_day) / 86_400_000
+    let rest = in_day % 60_000
+    let millis = rest % 1000
+    let padded = if millis < 100 { "0${two(millis)}" } else { "$millis" }
+    "${iso(day)}T${clock(in_day / 60_000)}:${two(rest / 1000)}.$padded"
+}
+
+/// RFC 4180 with `;` as separator. The note is the only field which can differ from the entry, see
+/// `neutralize_formula`; the JSON export contains it unchanged.
+pub fn export_csv(entries: Vec<Entry>) -> Vec<u8> {
+    let out = ""
+    out.push("id;kind;date;time;utcOffset;durationMinutes;note;modifiedAt;inactive\r\n")
+    for e in entries {
+        out.push(e.id)
+        match e.value {
+            .At(stamp) => {
+                out.push(";Timestamp;${iso(e.day)};${clock(stamp.minute())};${offset_text(stamp.offset)};;")
+            }
+            .Amount(minutes) => {
+                out.push(";Duration;${iso(e.day)};;;$minutes;")
+            }
+        }
+        push_csv_field(mut out, neutralize_formula(e.note))
+        out.push(";${instant_text(e.modified)}Z;${e.inactive}\r\n")
+    }
+    let bytes = UTF8_MARK.to_vec()
+    bytes.push_str(out)
+    bytes
+}
+
+/// Puts an apostrophe before a note which a spreadsheet could run as a formula. Quoting does not prevent
+/// that, and a note can come from a foreign link. The other fields are generated here and must stay readable
+/// as numbers.
+priv fn neutralize_formula(note: str) -> str {
+    if note.is_empty() { return "" }
+    let head = note.byte(0)
+    let risky = head == '\t' || head == '\r' || head == '\n'
+    // Spreadsheets can skip leading white space, and treat the full-width forms like the ASCII characters.
+    let start = note.trim()
+    for sign in ["=", "+", "-", "@", "\u{ff1d}", "\u{ff0b}", "\u{ff0d}", "\u{ff20}"] {
+        if start.starts_with(sign) { risky = true }
+    }
+    if risky { "'$note" } else { note.clone() }
+}
+
+priv fn push_csv_field(mut out: str, field: str) {
+    if field.contains(";") || field.contains("\"") || field.contains("\r") || field.contains("\n") {
+        out.push("\"")
+        out.push(field.replace("\"", "\"\""))
+        out.push("\"")
+    } else {
+        out.push(field)
+    }
+}
+
+pub fn json_text(text: str) -> str { std.json.encode(text) }
+
+/// The same layout as in the JSON export of the original Timekeeper.
+priv fn push_entry(mut out: str, e: Entry, gap: str, colon: str) {
+    out.push("${gap}\"id\"$colon${json_text(e.id)}")
+    match e.value {
+        .At(stamp) => {
+            out.push(",$gap\"kind\"$colon\"Timestamp\",$gap\"date\"$colon\"${iso(e.day)}\"")
+            let time = "${iso(e.day)}T${clock(stamp.minute())}:00${offset_text(stamp.offset)}"
+            out.push(",$gap\"timestamp\"$colon\"$time\",$gap\"durationMinutes\"${colon}null")
+        }
+        .Amount(minutes) => {
+            out.push(",$gap\"kind\"$colon\"Duration\",$gap\"date\"$colon\"${iso(e.day)}\"")
+            out.push(",$gap\"timestamp\"${colon}null,$gap\"durationMinutes\"$colon$minutes")
+        }
+    }
+    let note = if e.note.is_empty() { "null" } else { json_text(e.note) }
+    out.push(",$gap\"note\"$colon$note,$gap\"modifiedAt\"$colon\"${instant_text(e.modified)}+00:00\"")
+    out.push(",$gap\"isDeleted\"${colon}false,$gap\"isInactive\"$colon${e.inactive}")
+}
+
+pub fn entry_json(e: Entry) -> str {
+    let out = "{"
+    push_entry(mut out, e, "", ":")
+    out.push("}")
+    out
+}
+
+pub fn export_json(entries: Vec<Entry>, range: Range, now_ms: i64) -> Vec<u8> {
+    let out = "{\n  \"formatVersion\": 1,\n"
+    out.push("  \"exportedAt\": \"${instant_text(now_ms)}+00:00\",\n")
+    out.push("  \"from\": \"${iso(range.first)}\",\n  \"to\": \"${iso(range.last)}\",\n  \"entries\": [")
+    let first = true
+    for e in entries {
+        out.push(if first { "\n    {" } else { ",\n    {" })
+        push_entry(mut out, e, "\n      ", ": ")
+        out.push("\n    }")
+        first = false
+    }
+    out.push(if first { "]\n}" } else { "\n  ]\n}" })
+    std.bytes.of_str(out)
+}
+
+/// `.None` if the entry is damaged; it is then left alone in the storage.
+pub fn read_entry(at: std.json.Cursor) -> Option<Entry> {
+    let .Some(found) = (try read_fields(at)).ok() else { return .None }
+    let .Some(entry) = found else { return .None }
+    if is_valid(entry) { .Some(entry) } else { .None }
+}
+
+priv fn read_fields(at: std.json.Cursor) -> Option<Entry> fails { std.json.Bad } {
+    let .Some(day) = parse_day(at.str_or("date", "")?) else { return .None }
+    let .Some(modified) = parse_instant(at.str_or("modifiedAt", "")?) else { return .None }
+    let value = match at.str_or("kind", "")? {
+        "Timestamp" => {
+            let .Some(stamp) = parse_stamp(at.str_or("timestamp", "")?) else { return .None }
+            Value.At(stamp)
+        }
+        "Duration" => Value.Amount(at.i64_or("durationMinutes", 0)?)
+        _ => return .None
+    }
+    .Some(Entry {
+        id: at.str_or("id", "")?
+        day
+        value
+        note: at.str_or("note", "")?
+        inactive: at.bool_or("isInactive", false)?
+        modified
+    })
+}
+
+/// `2026-12-24T08:15:00+01:00`
+priv fn parse_stamp(text: str) -> Option<Stamp> {
+    if text.len() != 25 || !text.is_ascii() || text.byte(10) != 'T' { return .None }
+    let .Some(day) = parse_day(text[..10]) else { return .None }
+    let .Some(minute) = parse_time(text[11..19]) else { return .None }
+    let .Some(size) = parse_time(text[20..]) else { return .None }
+    let offset = match text.byte(19) {
+        '+' => size
+        '-' => 0 - size
+        _ => return .None
+    }
+    .Some(Stamp { local: day * DAY_MINUTES + minute, offset })
+}
+
+/// Milliseconds since 1970.
+priv fn parse_instant(text: str) -> Option<i64> {
+    let .Some(time) = (try std.time.parse_rfc3339(text)).ok() else { return .None }
+    let utc = std.time.utc(time)
+    let day = std.time.days_from_civil(utc.date)
+    let seconds = utc.time.hour.to_i64() * 3600 + utc.time.minute.to_i64() * 60 + utc.time.second.to_i64()
+    .Some((day * 86_400 + seconds) * 1000 + utc.time.nano.to_i64() / 1_000_000)
+}
+
+pub fn settings_json(s: Settings) -> str {
+    let names: Vec<str> = []
+    for i in 0..ENGLISH_DAYS.len() {
+        if s.workdays[i] { names.push("\"${ENGLISH_DAYS[i]}\"") }
+    }
+    let language = if s.language.is_empty() { "null" } else { json_text(s.language) }
+    "{\"work\":{\"workdayMinutes\":${s.workday},\"workdays\":[${std.text.join(names, ",")}]},\"language\":$language}"
+}
+
+/// Everything which is missing or invalid keeps its default.
+pub fn read_settings(at: std.json.Cursor) -> Settings {
+    (try read_settings_fields(at)).ok() ?? Settings.default()
+}
+
+priv fn read_settings_fields(at: std.json.Cursor) -> Settings fails { std.json.Bad } {
+    let settings = Settings.default()
+    let language = at.str_or("language", "")?
+    if language == "de" || language == "en" { settings.language = language }
+    let .Some(work) = at.opt_field("work")? else { return settings }
+    let minutes = work.i64_or("workdayMinutes", settings.workday)?
+    if minutes > 0 && minutes <= DAY_MINUTES { settings.workday = minutes }
+    if work.opt_field("workdays")? is .Some(list) {
+        let days: Vec<bool> = [false, false, false, false, false, false, false]
+        let items = list
+        while items.next_elem()? is .Some(item) {
+            let name = item.as_str()?
+            for i in 0..ENGLISH_DAYS.len() {
+                if ENGLISH_DAYS[i] == name { days[i] = true }
+            }
+        }
+        settings.workdays = days
+    }
+    settings
+}

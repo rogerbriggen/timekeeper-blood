@@ -1,0 +1,259 @@
+/// A minimal Office Open XML workbook with the days and the entries of a period. Durations are decimal
+/// hours, because Excel cannot show negative values in a time format.
+namespace timekeeper
+
+priv const MAIN_NS: str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+priv const RELATIONS_NS: str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+priv const PACKAGE_NS: str = "http://schemas.openxmlformats.org/package/2006"
+priv const XML_HEAD: str = "<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>"
+
+/// Indexes into `cellXfs` of the style sheet.
+priv const PLAIN: u64 = 0
+priv const BOLD: u64 = 1
+priv const DATE: u64 = 2
+priv const WEEKDAY: u64 = 3
+priv const HOURS: u64 = 4
+priv const TIME: u64 = 5
+priv const BOLD_HOURS: u64 = 6
+
+/// Days from 1899-12-30, the start of the calendar in Excel, to 1970-01-01.
+priv const EXCEL_EPOCH: i64 = 25569
+
+priv enum Cell {
+    Empty
+    Text { style: u64, text: str }
+    Number { style: u64, value: f64 }
+    Sum { formula: str, value: f64 }
+}
+
+priv struct Sheet {
+    widths: Vec<u64>
+    /// Header and data; they are covered by the autofilter.
+    rows: Vec<Vec<Cell>>
+    /// Follows after an empty row, outside the autofilter.
+    footer: Vec<Cell>
+}
+
+pub fn export_xlsx(period: Period, entries: Vec<Entry>, t: Texts) -> Vec<u8> fails { zip.Error } {
+    let days = days_sheet(period, t)
+    let raw = entries_sheet(entries, t)
+    let archive = zip.Archive.new()
+    archive.put("[Content_Types].xml", content_types(), .Deflated)?
+    archive.put("_rels/.rels", relations([("officeDocument", "xl/workbook.xml")]), .Deflated)?
+    archive.put("xl/workbook.xml", workbook([(t.xlsx_days_sheet.clone(), days.filter()), (t.xlsx_entries_sheet.clone(), raw.filter())]), .Deflated)?
+    archive.put("xl/_rels/workbook.xml.rels", relations([
+        ("worksheet", "worksheets/sheet1.xml"), ("worksheet", "worksheets/sheet2.xml"), ("styles", "styles.xml"),
+    ]), .Deflated)?
+    archive.put("xl/styles.xml", styles(), .Deflated)?
+    archive.put("xl/worksheets/sheet1.xml", sheet_xml(days), .Deflated)?
+    archive.put("xl/worksheets/sheet2.xml", sheet_xml(raw), .Deflated)?
+    archive.to_bytes()
+}
+
+priv fn text_cell(text: str) -> Cell { .Text { style: PLAIN, text: text.clone() } }
+
+priv fn hours_cell(minutes: i64) -> Cell { .Number { style: HOURS, value: hours_of(minutes) } }
+
+priv fn hours_of(minutes: i64) -> f64 { minutes.to_f64() / 60.0 }
+
+priv fn time_cell(e: Entry) -> Cell { .Number { style: TIME, value: e.minute().to_f64() / 1440.0 } }
+
+priv fn header(titles: [str]) -> Vec<Cell> {
+    let cells: Vec<Cell> = []
+    for title in titles { cells.push(.Text { style: BOLD, text: title.clone() }) }
+    cells
+}
+
+pub fn state_text(state: DayState, t: Texts) -> str {
+    match state {
+        .Complete => t.state_complete.clone()
+        .Running => t.state_running.clone()
+        .Incomplete => t.state_incomplete.clone()
+    }
+}
+
+priv fn days_sheet(period: Period, t: Texts) -> Sheet {
+    let rows: Vec<Vec<Cell>> = []
+    rows.push(header([
+        t.date.clone(), t.xlsx_weekday.clone(), t.xlsx_worked.clone(), t.xlsx_target.clone(), t.xlsx_difference.clone(),
+        t.xlsx_difference_text.clone(), t.xlsx_start.clone(), t.xlsx_end.clone(), t.state.clone(),
+    ]))
+    for d in period.days {
+        let serial = (d.day + EXCEL_EPOCH).to_f64()
+        let row: Vec<Cell> = [
+            .Number { style: DATE, value: serial }, .Number { style: WEEKDAY, value: serial }, hours_cell(d.worked),
+        ]
+        match d.difference() {
+            .Some(minutes) => {
+                row.push(hours_cell(d.target))
+                row.push(hours_cell(minutes))
+                row.push(text_cell(format_signed(minutes)))
+            }
+            .None => {
+                for _ in 0..3u64 { row.push(.Empty) }
+            }
+        }
+        let stamps = d.stamps.len()
+        row.push(if stamps > 0 { time_cell(d.stamps[0]) } else { .Empty })
+        row.push(if stamps > 0 && stamps % 2 == 0 { time_cell(d.stamps[stamps - 1]) } else { .Empty })
+        row.push(if d.count() > 0 { text_cell(state_text(d.state, t)) } else { .Empty })
+        rows.push(row)
+    }
+
+    let last = rows.len()
+    let difference = period.difference() ?? 0
+    let footer: Vec<Cell> = [
+        .Text { style: BOLD, text: t.total.clone() }
+        .Empty
+        .Sum { formula: "SUM(C2:C$last)", value: hours_of(period.worked()) }
+        .Sum { formula: "SUM(D2:D$last)", value: hours_of(period.due_target()) }
+        .Sum { formula: "SUM(E2:E$last)", value: hours_of(difference) }
+        .Text { style: BOLD, text: format_signed(difference) }
+    ]
+    Sheet { widths: [12, 13, 13, 13, 16, 19, 8, 8, 14], rows, footer }
+}
+
+priv fn entries_sheet(entries: Vec<Entry>, t: Texts) -> Sheet {
+    let rows: Vec<Vec<Cell>> = []
+    rows.push(header([
+        t.date.clone(), t.xlsx_kind.clone(), t.time.clone(), t.xlsx_duration.clone(), t.note.clone(), t.xlsx_id.clone(),
+    ]))
+    for e in entries {
+        let kind = if !e.is_stamp() { text_cell(t.kind_duration) } else if e.inactive { text_cell(t.kind_inactive) } else { text_cell(t.kind_timestamp) }
+        rows.push([
+            .Number { style: DATE, value: (e.day + EXCEL_EPOCH).to_f64() }
+            kind
+            if e.is_stamp() { time_cell(e) } else { .Empty }
+            if e.is_stamp() { .Empty } else { hours_cell(e.amount()) }
+            if e.note.is_empty() { .Empty } else { text_cell(e.note) }
+            text_cell(e.id)
+        ])
+    }
+    Sheet { widths: [12, 20, 8, 14, 50, 38], rows, footer: [] }
+}
+
+/// Only characters which XML 1.0 allows. Line breaks stay, but a carriage return has to be escaped,
+/// otherwise a reader turns it into a line feed.
+pub fn push_xml(mut out: str, text: str) {
+    for c in text.chars() {
+        let code: u32 = c
+        match code {
+            0x26 => out.push("&amp;")
+            0x3c => out.push("&lt;")
+            0x3e => out.push("&gt;")
+            0x22 => out.push("&quot;")
+            0x0d => out.push("&#13;")
+            0x09 | 0x0a => out.push_char(c)
+            _ => {
+                if code >= 0x20 && code != 0xfffe && code != 0xffff { out.push_char(c) }
+            }
+        }
+    }
+}
+
+priv fn column(index: u64) -> str { std.text.from_scalar(index.to_u32() + 65) }
+
+priv fn content_types() -> str {
+    let out = "$XML_HEAD<Types xmlns=\"$PACKAGE_NS/content-types\">"
+    out.push("<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>")
+    out.push("<Default Extension=\"xml\" ContentType=\"application/xml\"/>")
+    let parts: [(str, str); 4] = [
+        ("workbook.xml", "sheet.main"), ("styles.xml", "styles"),
+        ("worksheets/sheet1.xml", "worksheet"), ("worksheets/sheet2.xml", "worksheet"),
+    ]
+    for (path, kind) in parts {
+        out.push("<Override PartName=\"/xl/$path\" ")
+        out.push("ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.$kind+xml\"/>")
+    }
+    out.push("</Types>")
+    out
+}
+
+priv fn relations(items: [(str, str)]) -> str {
+    let out = "$XML_HEAD<Relationships xmlns=\"$PACKAGE_NS/relationships\">"
+    let id: u64 = 1
+    for (kind, target) in items {
+        out.push("<Relationship Id=\"rId$id\" Type=\"$RELATIONS_NS/$kind\" Target=\"$target\"/>")
+        id += 1
+    }
+    out.push("</Relationships>")
+    out
+}
+
+/// The cells with a filter, with absolute references.
+priv fn Sheet.filter(s: Sheet) -> str { "$$A$$1:$$${column(s.widths.len() - 1)}$$${s.rows.len()}" }
+
+/// `sheets` are the names and the cells with a filter.
+priv fn workbook(sheets: [(str, str)]) -> str {
+    let out = "$XML_HEAD<workbook xmlns=\"$MAIN_NS\" xmlns:r=\"$RELATIONS_NS\"><sheets>"
+    let names = "<definedNames>"
+    let index: u64 = 0
+    for (name, filter) in sheets {
+        out.push("<sheet name=\"$name\" sheetId=\"${index + 1}\" r:id=\"rId${index + 1}\"/>")
+        names.push("<definedName name=\"_xlnm._FilterDatabase\" localSheetId=\"$index\" hidden=\"1\">")
+        names.push("'$name'!$filter</definedName>")
+        index += 1
+    }
+    out.push("</sheets>$names</definedNames></workbook>")
+    out
+}
+
+priv fn sheet_xml(sheet: Sheet) -> str {
+    let out = "$XML_HEAD<worksheet xmlns=\"$MAIN_NS\"><sheetViews><sheetView workbookViewId=\"0\">"
+    out.push("<pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews><cols>")
+    let index: u64 = 1
+    for width in sheet.widths {
+        out.push("<col min=\"$index\" max=\"$index\" width=\"$width\" customWidth=\"1\"/>")
+        index += 1
+    }
+    out.push("</cols><sheetData>")
+    let number: u64 = 1
+    for row in sheet.rows {
+        push_row(mut out, number, row)
+        number += 1
+    }
+    if !sheet.footer.is_empty() { push_row(mut out, number + 1, sheet.footer) }
+    let last = column(sheet.widths.len() - 1)
+    out.push("</sheetData><autoFilter ref=\"A1:$last${sheet.rows.len()}\"/></worksheet>")
+    out
+}
+
+priv fn push_row(mut out: str, number: u64, cells: Vec<Cell>) {
+    out.push("<row r=\"$number\">")
+    let index: u64 = 0
+    for cell in cells {
+        let place = "r=\"${column(index)}$number\""
+        match cell {
+            .Empty => {}
+            .Text { style, text } => {
+                out.push("<c $place s=\"$style\" t=\"inlineStr\"><is><t xml:space=\"preserve\">")
+                push_xml(mut out, text)
+                out.push("</t></is></c>")
+            }
+            .Number { style, value } => out.push("<c $place s=\"$style\"><v>$value</v></c>")
+            .Sum { formula, value } => out.push("<c $place s=\"$BOLD_HOURS\"><f>$formula</f><v>$value</v></c>")
+        }
+        index += 1
+    }
+    out.push("</row>")
+}
+
+priv fn styles() -> str {
+    let out = "$XML_HEAD<styleSheet xmlns=\"$MAIN_NS\"><numFmts count=\"3\">"
+    out.push("<numFmt numFmtId=\"164\" formatCode=\"yyyy-mm-dd\"/><numFmt numFmtId=\"165\" formatCode=\"dddd\"/>")
+    out.push("<numFmt numFmtId=\"166\" formatCode=\"hh:mm\"/></numFmts><fonts count=\"2\">")
+    out.push("<font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts>")
+    // Excel expects these two fills.
+    out.push("<fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill>")
+    out.push("<fill><patternFill patternType=\"gray125\"/></fill></fills><borders count=\"1\"><border/></borders>")
+    out.push("<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>")
+    // In the order of the constants above. Number format 2 is the built-in "0.00".
+    let formats: [(u64, u64); 7] = [(0, 0), (0, 1), (164, 0), (165, 0), (2, 0), (166, 0), (2, 1)]
+    out.push("<cellXfs count=\"7\">")
+    for (format, font) in formats {
+        out.push("<xf numFmtId=\"$format\" fontId=\"$font\" fillId=\"0\" borderId=\"0\" xfId=\"0\" ")
+        out.push("applyNumberFormat=\"1\" applyFont=\"1\"/>")
+    }
+    out.push("</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>")
+    out
+}

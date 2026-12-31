@@ -1,0 +1,32 @@
+/// The time zone of the device. Blood has no time zone data in WebAssembly, so the browser provides it.
+namespace timekeeper
+
+pub service Zone {
+    /// Minutes which local time is ahead of UTC at this moment, given in minutes since 1970-01-01.
+    fn offset(utc: i64) -> i64;
+}
+
+pub fn stamp_at(utc: i64) -> Stamp needs { Zone } {
+    let offset = Zone.offset(utc)
+    Stamp { local: utc + offset, offset }
+}
+
+/// The moment at which clocks show `minute` on `day`.
+///
+/// If the clocks are put back, a time can occur twice; standard time is meant then. If they are put
+/// forward, a time can be missing; it is moved forward by the length of the gap.
+pub fn resolve_local(day: i64, minute: i64) -> Stamp needs { Zone } {
+    let local = day * DAY_MINUTES + minute
+    let before = Zone.offset(local - DAY_MINUTES)
+    let after = Zone.offset(local + DAY_MINUTES)
+    let fits_before = Zone.offset(local - before) == before
+    let fits_after = Zone.offset(local - after) == after
+
+    if fits_before && fits_after { return Stamp { local, offset: std.num.min(before, after) } }
+    if fits_before { return Stamp { local, offset: before } }
+    if fits_after { return Stamp { local, offset: after } }
+
+    let shifted = Stamp { local: local + after - before, offset: after }
+    // A gap which ends at midnight would move the entry to the next day; keep the old offset then.
+    if shifted.day() == day { shifted } else { Stamp { local, offset: before } }
+}

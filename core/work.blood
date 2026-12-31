@@ -18,10 +18,12 @@ pub struct Day {
     pub amounts: Vec<Entry>
     /// They have no influence on anything else.
     pub inactive: Vec<Entry>
+    pub absences: Vec<Entry>
+    pub off: Off
     /// Minutes of each pair of `stamps`. The last pair may have no second timestamp.
     pub pairs: Vec<i64>
     pub worked: i64
-    /// According to the settings, whether or not it is due.
+    /// According to the settings and the absences, whether or not it is due.
     pub target: i64
     /// False for days in the future without entries and for days before the first entry ever recorded.
     /// Such days do not count towards the target of a period.
@@ -29,6 +31,7 @@ pub struct Day {
     pub state: DayState
 }
 
+/// Without absences, which are no work.
 pub fn Day.count(d: Day) -> u64 { d.stamps.len() + d.amounts.len() }
 
 /// Worked minus target, or `.None` if the day is not due.
@@ -49,11 +52,12 @@ pub struct Now {
     pub today: i64
 }
 
-/// The earliest day with an entry which counts.
+/// The earliest day with work. An absence does not start the recording: otherwise entering the holidays of a
+/// whole year would make every workday since January due.
 pub fn first_day(entries: Vec<Entry>) -> Option<i64> {
     let first: Option<i64> = .None
     for e in entries {
-        if !e.inactive && (first is .None || e.day < (first ?? 0)) { first = .Some(e.day) }
+        if !e.inactive && !e.is_absence() && (first is .None || e.day < (first ?? 0)) { first = .Some(e.day) }
     }
     first
 }
@@ -89,12 +93,15 @@ priv fn summarize_day(day: i64, move entries: Vec<Entry>, settings: Settings, fi
     let stamps: Vec<Entry> = []
     let amounts: Vec<Entry> = []
     let inactive: Vec<Entry> = []
+    let absences: Vec<Entry> = []
     let worked: i64 = 0
     for e in move entries {
         if e.inactive {
             inactive.push(e)
         } else if e.is_stamp() {
             stamps.push(e)
+        } else if e.is_absence() {
+            absences.push(e)
         } else {
             worked += e.amount()
             amounts.push(e)
@@ -125,14 +132,18 @@ priv fn summarize_day(day: i64, move entries: Vec<Entry>, settings: Settings, fi
         .Some(f) => day >= f && day <= now.today
         .None => false
     }
+    let off = off_on(day, absences, settings)
+    let present = FULL_DAY - off.vacation - off.holiday
     Day {
         day
         stamps
         amounts
         inactive
+        absences
+        off
         pairs
         worked
-        target: settings.target(day)
+        target: (settings.target(day) * present + FULL_DAY / 2) / FULL_DAY
         due: recorded || begun
         state
     }
@@ -170,5 +181,14 @@ pub fn Period.difference(p: Period) -> Option<i64> {
 pub fn Period.inactive_count(p: Period) -> u64 {
     let sum: u64 = 0
     for d in p.days { sum += d.inactive.len() }
+    sum
+}
+
+pub fn Period.off(p: Period) -> Off {
+    let sum = Off { vacation: 0, holiday: 0 }
+    for d in p.days {
+        sum.vacation += d.off.vacation
+        sum.holiday += d.off.holiday
+    }
     sum
 }

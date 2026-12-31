@@ -15,6 +15,10 @@ priv const FOOTER_SIZE: f64 = 8.0
 priv const FOOTER_BASELINE: f64 = 28.0
 priv const BODY_BOTTOM: f64 = 46.0
 
+/// Of the lines about vacation and holidays.
+priv const FACT_LEADING: f64 = 13.0
+priv const FACT_WIDTH: f64 = 240.0
+
 priv const BLACK: f64 = 0.0
 priv const QUIET: f64 = 0.55
 
@@ -55,7 +59,8 @@ pub struct ReportInfo {
     pub created: Stamp
 }
 
-pub fn export_pdf(period: Period, info: ReportInfo, t: Texts, l: Locale) -> Vec<u8> {
+/// `facts` follow after the table.
+pub fn export_pdf(period: Period, facts: Vec<Fact>, info: ReportInfo, t: Texts, l: Locale) -> Vec<u8> {
     let rows: Vec<Row> = []
     for d in period.days { rows.push(day_row(d, t, l)) }
     rows.push(total_row(period, t))
@@ -73,6 +78,7 @@ pub fn export_pdf(period: Period, info: ReportInfo, t: Texts, l: Locale) -> Vec<
     }
     let last = blocks.len() - 1
     let after_table = blocks[last].height()
+    if !facts.is_empty() { after_table += facts.len().to_f64() * FACT_LEADING + 8.0 }
     if !omitted.is_empty() { after_table += omitted.len().to_f64() * LEADING + 4.0 }
 
     report.new_page()
@@ -86,6 +92,15 @@ pub fn export_pdf(period: Period, info: ReportInfo, t: Texts, l: Locale) -> Vec<
         report.draw_row(blocks[i], if needed <= body { needed } else { height }, body)
     }
     report.draw_row(blocks[last], std.f64.min(after_table, body), body)
+
+    if !facts.is_empty() { report.y -= 8.0 }
+    for f in facts {
+        if report.y - FACT_LEADING < BODY_BOTTOM { report.new_page() }
+        report.y -= FACT_LEADING
+        let font = if f.strong { Font.Bold } else { Font.Regular }
+        report.cell(font, MARGIN, FACT_WIDTH, report.y + 3.0, encode_text(f.label), false, BLACK)
+        report.cell(font, MARGIN, FACT_WIDTH, report.y + 3.0, encode_text(days_text(f.days, t, l)), true, BLACK)
+    }
 
     report.y -= 4.0
     for line in omitted {
@@ -111,10 +126,12 @@ priv fn day_row(d: Day, t: Texts, l: Locale) -> Row {
         i += 2
     }
     for e in d.amounts { times.push(format_signed(e.amount())) }
+    for e in d.absences { times.push(absence_label(e, t)) }
 
     let notes: Vec<str> = []
     for e in d.stamps { push_note(mut notes, e.note) }
     for e in d.amounts { push_note(mut notes, e.note) }
+    for e in d.absences { push_note(mut notes, e.note) }
 
     let empty = d.count() == 0
     let quiet = empty && (!d.due || d.target == 0)
@@ -130,7 +147,7 @@ priv fn day_row(d: Day, t: Texts, l: Locale) -> Row {
     Row {
         cells
         font: .Regular
-        gray: if quiet { QUIET } else { BLACK }
+        gray: if quiet && d.absences.is_empty() { QUIET } else { BLACK }
         starts_week: weekday(d.day) == 0
         weekday: encode_text(l.weekday_short(weekday(d.day)))
         total: false

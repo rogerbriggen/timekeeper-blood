@@ -1,0 +1,165 @@
+/// Vacation and public holidays: how many days they take, and what is left of the allowance of a year.
+///
+/// Days are counted in hundredths, so that they are exact.
+namespace timekeeper
+
+pub const FULL_DAY: i64 = 100
+pub const HALF_DAY: i64 = 50
+
+priv const MAX_ALLOWANCE: i64 = 366 * FULL_DAY
+
+/// For example `20.5`, as in JSON.
+pub fn format_days(days: i64) -> str {
+    let size = if days < 0 { 0 - days } else { days }
+    let sign = if days < 0 { "-" } else { "" }
+    let rest = size % FULL_DAY
+    let part = if rest == 0 { "" } else if rest % 10 == 0 { ".${rest / 10}" } else { ".${two(rest)}" }
+    "$sign${size / FULL_DAY}$part"
+}
+
+/// Accepts for example `25`, `20.5` and `10,42`, up to the length of a year.
+pub fn parse_days(text: str) -> Option<i64> {
+    let parts = text.trim().replace(",", ".").split(".")
+    if parts.len() > 2 || parts[0].len() == 0 || parts[0].len() > 3 { return .None }
+    let days: i64 = 0
+    for i in 0..parts[0].len() {
+        let .Some(digit) = digit_at(parts[0], i) else { return .None }
+        days = days * 10 + digit
+    }
+    days *= FULL_DAY
+    if parts.len() == 2 {
+        if parts[1].len() == 0 || parts[1].len() > 2 { return .None }
+        let weight: i64 = 10
+        for i in 0..parts[1].len() {
+            let .Some(digit) = digit_at(parts[1], i) else { return .None }
+            days += digit * weight
+            weight /= 10
+        }
+    }
+    if days <= MAX_ALLOWANCE { .Some(days) } else { .None }
+}
+
+priv fn digit_at(text: str, i: u64) -> Option<i64> {
+    let c = text.byte(i)
+    if c >= '0' && c <= '9' { .Some((c - '0').to_i64()) } else { .None }
+}
+
+/// For example `1 Tag` or `20,5 Tage`.
+pub fn days_text(days: i64, t: Texts, l: Locale) -> str {
+    let number = format_days(days)
+    // German uses a comma, but not in Switzerland and Liechtenstein.
+    if l.language == .German && l.tag != "de-CH" && l.tag != "de-LI" { number = number.replace(".", ",") }
+    fill(if days == FULL_DAY { t.one_day } else { t.many_days }, [number])
+}
+
+pub fn absence_name(kind: Absence, t: Texts) -> str {
+    match kind {
+        .Vacation => t.vacation.clone()
+        .Holiday => t.holiday.clone()
+    }
+}
+
+/// For example `Feiertag` or `½ Ferien`.
+pub fn absence_label(e: Entry, t: Texts) -> str {
+    let .Off { kind, days } = e.value else { return "" }
+    let name = absence_name(kind, t)
+    if days == FULL_DAY { name } else if days == HALF_DAY { "\u{bd} $name" } else { "${format_days(days)} $name" }
+}
+
+/// What the absences of one day take from it.
+@derive(Copy, Eq, Show)
+pub struct Off { pub vacation: i64, pub holiday: i64 }
+
+/// A day cannot be taken twice, a public holiday goes before vacation, and only a workday costs vacation.
+/// `absences` belong to the day.
+pub fn off_on(day: i64, absences: Vec<Entry>, settings: Settings) -> Off {
+    let off = Off { vacation: 0, holiday: 0 }
+    for e in absences {
+        if e.value is .Off { kind, days } {
+            if kind == .Vacation { off.vacation += days } else { off.holiday += days }
+        }
+    }
+    off.holiday = std.num.min(off.holiday, FULL_DAY)
+    off.vacation = if settings.is_workday(day) { std.num.min(off.vacation, FULL_DAY - off.holiday) } else { 0 }
+    off
+}
+
+pub fn absences_in(entries: Vec<Entry>, range: Range) -> Vec<Entry> {
+    let found: Vec<Entry> = []
+    for e in entries {
+        if e.day >= range.first && e.day <= range.last && e.value is .Off { .. } { found.push(e.clone()) }
+    }
+    found.sort_by { a, b => compare_entries(a, b) }
+    found
+}
+
+pub fn vacation_in(entries: Vec<Entry>, range: Range, settings: Settings) -> i64 {
+    let sorted = absences_in(entries, range)
+    let sum: i64 = 0
+    let at: u64 = 0
+    while at < sorted.len() {
+        let day = sorted[at].day
+        let of_day: Vec<Entry> = []
+        while at < sorted.len() && sorted[at].day == day {
+            of_day.push(sorted[at].clone())
+            at += 1
+        }
+        sum += off_on(day, of_day, settings).vacation
+    }
+    sum
+}
+
+/// The vacation of a calendar year up to and including the day `until`.
+@derive(Copy)
+pub struct VacationYear {
+    pub year: i64
+    pub until: i64
+    pub taken: i64
+    /// `.None` if the user has not entered one.
+    pub allowance: Option<i64>
+}
+
+pub fn VacationYear.balance(v: VacationYear) -> Option<i64> {
+    match v.allowance {
+        .Some(days) => .Some(days - v.taken)
+        .None => .None
+    }
+}
+
+pub fn year_number(day: i64) -> i64 { date_of(day).year.to_i64() }
+
+/// The year of the day `until`.
+pub fn vacation_until(entries: Vec<Entry>, until: i64, settings: Settings) -> VacationYear {
+    let year = year_number(until)
+    let range = Range { first: year_of(until).first, last: until }
+    VacationYear { year, until, taken: vacation_in(entries, range, settings), allowance: settings.allowance(year) }
+}
+
+/// A line at the end of a report.
+pub struct Fact { pub label: str, pub days: i64, pub strong: bool }
+
+/// The holidays and the vacation of a period, and for each of its years what is left at the end. A report keeps
+/// its numbers, because later vacation is not in it. Empty if there is nothing to tell.
+pub fn absence_facts(period: Period, entries: Vec<Entry>, settings: Settings, t: Texts, l: Locale) -> Vec<Fact> {
+    let facts: Vec<Fact> = []
+    let off = period.off()
+    if off.holiday > 0 { facts.push(Fact { label: t.holidays_in_period.clone(), days: off.holiday, strong: false }) }
+    if off.vacation > 0 { facts.push(Fact { label: t.vacation_in_period.clone(), days: off.vacation, strong: false }) }
+
+    let at = period.range.first
+    while at <= period.range.last {
+        let end = year_of(at).last
+        let v = vacation_until(entries, std.num.min(end, period.range.last), settings)
+        if v.allowance is .Some(days) {
+            facts.push(Fact { label: fill(t.vacation_allowance, ["${v.year}"]), days, strong: false })
+        }
+        if v.taken > 0 || v.allowance is .Some(_) {
+            facts.push(Fact { label: fill(t.vacation_taken, [l.short_date(v.until)]), days: v.taken, strong: false })
+        }
+        if v.balance() is .Some(days) {
+            facts.push(Fact { label: fill(t.vacation_balance, ["${v.year}"]), days, strong: true })
+        }
+        at = end + 1
+    }
+    facts
+}

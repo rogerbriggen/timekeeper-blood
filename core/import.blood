@@ -12,31 +12,45 @@ pub struct ImportPlan {
     pub kept: u64
     /// Damaged ones, which are left out.
     pub bad: u64
+    /// Of a kind which only a newer version of the app knows. They are left out, too.
+    pub unknown: u64
+    /// The settings after the import, if the file changes them.
+    pub settings: Option<Settings>
+    /// The user can keep the current ones.
+    pub take_settings: bool
 }
+
+pub fn ImportPlan.is_empty(p: ImportPlan) -> bool { p.incoming.is_empty() && (p.settings is .None || !p.take_settings) }
 
 pub enum ImportState {
     Idle
     /// Waits for the user, who sees what would happen.
     Ready(ImportPlan)
-    Done { added: u64, changed: u64 }
+    Done { added: u64, changed: u64, settings: bool }
     Failed(Problem)
 }
 
-/// Compares the file with the current entries. `.None` if it is not an export.
-pub fn plan_import(file: [u8], current: Vec<Entry>) -> Option<ImportPlan> {
-    (try read_file(file, current)).ok() ?? .None
+/// Compares the file with what is here. The error is what to tell the user.
+///
+/// A file can come from a newer version. Fields which this one does not know are ignored, and what is missing
+/// changes nothing.
+pub fn plan_import(file: [u8], current: Vec<Entry>, settings: Settings) -> Result<ImportPlan, Problem> {
+    (try read_file(file, current, settings)).ok() ?? .Err(.Import)
 }
 
-priv fn read_file(file: [u8], current: Vec<Entry>) -> Option<ImportPlan> fails { std.json.Bad } {
+priv fn read_file(file: [u8], current: Vec<Entry>, settings: Settings) -> Result<ImportPlan, Problem> fails { std.json.Bad } {
     let at = std.json.Cursor.new(file)
-    if at.i64_or("formatVersion", 0)? != 1 { return .None }
-    let .Some(list) = at.opt_field("entries")? else { return .None }
+    let version = at.i64_or("formatVersion", 0)?
+    if version > FORMAT_VERSION { return .Err(.ImportNewer) }
+    if version < 1 { return .Err(.Import) }
+    let .Some(list) = at.opt_field("entries")? else { return .Err(.Import) }
 
     let here: Map<str, i64> = Map.with_capacity(current.len())
     for e in current { let _ = here.put(e.id.clone(), e.modified) }
 
     let bad: u64 = 0
     let kept: u64 = 0
+    let unknown: u64 = 0
     // The newest version, should an entry be in the file more than once.
     let found: Map<str, Entry> = Map.new()
     let items = list
@@ -44,7 +58,10 @@ priv fn read_file(file: [u8], current: Vec<Entry>) -> Option<ImportPlan> fails {
         // The original could write entries which are deleted.
         if (try item.bool_or("isDeleted", false)).ok() ?? false { continue }
         match read_entry(item) {
-            .None => bad += 1
+            .None => {
+                let kind = (try item.str_or("kind", "")).ok() ?? ""
+                if kind.is_empty() || is_known_kind(kind) { bad += 1 } else { unknown += 1 }
+            }
             .Some(entry) => {
                 let known = if found.get_view(entry.id) is .Some(other) { other.modified } else { here.lookup(entry.id) ?? -1 }
                 if entry.modified > known {
@@ -56,7 +73,7 @@ priv fn read_file(file: [u8], current: Vec<Entry>) -> Option<ImportPlan> fails {
         }
     }
 
-    let plan = ImportPlan { incoming: [], added: 0, changed: 0, kept, bad }
+    let plan = ImportPlan { incoming: [], added: 0, changed: 0, kept, bad, unknown, settings: .None, take_settings: true }
     for entry in found.values() {
         match here.lookup(entry.id) {
             .Some(expected) => {
@@ -69,5 +86,9 @@ priv fn read_file(file: [u8], current: Vec<Entry>) -> Option<ImportPlan> fails {
             }
         }
     }
-    .Some(plan)
+    if at.opt_field("settings")? is .Some(found) {
+        let new = read_settings(found, settings)
+        if new != settings { plan.settings = .Some(new) }
+    }
+    .Ok(plan)
 }

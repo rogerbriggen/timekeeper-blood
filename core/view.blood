@@ -115,6 +115,9 @@ priv fn problem_text(problem: Problem, t: Texts) -> str {
         .Changed => t.error_changed.clone()
         .Export => t.error_export.clone()
         .Import => t.error_import.clone()
+        .ImportNewer => t.error_import_newer.clone()
+        .AbsenceRange => t.error_absence_range.clone()
+        .NothingToMark => t.error_nothing_to_mark.clone()
         .LinkDate => t.add_invalid_date.clone()
         .LinkTime => t.add_invalid_time.clone()
         .LinkDateWithoutTime => t.add_date_without_time.clone()
@@ -214,14 +217,15 @@ priv fn day_page(s: State, k: Look) -> str {
     }
     out.push("</section><section aria-labelledby='entries-title'><h2 id='entries-title'>${esc(t.entries)}</h2>")
     if !day.inactive.is_empty() { out.push("<p class='hint inactive-hint'>${esc(t.inactive_hint)}</p>") }
-    if day.count() == 0 && day.inactive.is_empty() {
+    if day.count() == 0 && day.inactive.is_empty() && day.absences.is_empty() {
         out.push("<p class='hint'>${esc(t.no_entries)}</p>")
     } else {
         out.push(entry_list(day, k))
     }
     out.push("<div class='actions'><button type='button' class='button add-timestamp' data-action='add-timestamp'>${esc(t.add_timestamp)}</button>")
-    out.push("<button type='button' class='button add-hours' data-action='add-hours'>${esc(t.add_hours)}</button></div></section>")
-    if s.dialog is .Some(dialog) { out.push(dialog_view(dialog, k)) }
+    out.push("<button type='button' class='button add-hours' data-action='add-hours'>${esc(t.add_hours)}</button>")
+    out.push("<button type='button' class='button add-absence' data-action='add-absence'>${esc(t.add_absence)}</button></div></section>")
+    if s.dialog is .Some(dialog) { out.push(dialog_view(dialog, s, k)) }
     out
 }
 
@@ -250,14 +254,24 @@ priv fn entry_list(day: Day, k: Look) -> str {
         out.push("<li class='open-slice'>${esc(since)}</li>")
     }
     for e in day.amounts { out.push(entry_row(e, "duration", t.hours, .None, k)) }
+    for e in day.absences { out.push(absence_row(e, k)) }
     out.push("</ul>")
     out
 }
 
 /// `pair` are the minutes since the previous timestamp if this one ends a pair.
 priv fn entry_row(e: Entry, kind: str, tag: str, pair: Option<i64>, k: Look) -> str {
-    let id = esc(e.id)
     let time = if e.is_stamp() { k.l.time(e.minute()) } else { format_signed(e.amount()) }
+    row(e, kind, tag, time, pair, k)
+}
+
+priv fn absence_row(e: Entry, k: Look) -> str {
+    let .Off { kind, days } = e.value else { return "" }
+    row(e, "absence", absence_name(kind, k.t), days_text(days, k.t, k.l), .None, k)
+}
+
+priv fn row(e: Entry, kind: str, tag: str, time: str, pair: Option<i64>, k: Look) -> str {
+    let id = esc(e.id)
     let out = "<li data-key='$id'><button type='button' class='entry $kind' data-action='edit' data-arg='$id'>"
     out.push("<span class='tag'>${esc(tag)}</span><span class='time'>${esc(time)}</span><span class='note'>${esc(e.note)}</span>")
     if pair is .Some(minutes) { out.push("<span class='slice'>${format_duration(minutes)}</span>") }
@@ -278,8 +292,10 @@ priv fn inactive_row(e: Entry, k: Look) -> str {
 }
 
 /// The browser keeps what the user has typed, because the values here stay the same while the dialog is open.
-priv fn dialog_view(dialog: Dialog, k: Look) -> str {
+priv fn dialog_view(dialog: Dialog, s: State, k: Look) -> str {
     let t = k.t
+    let holiday = false
+    let half = false
     let day = dialog.day
     let time = ""
     let duration = ""
@@ -287,27 +303,53 @@ priv fn dialog_view(dialog: Dialog, k: Look) -> str {
     let negative = false
     // Saving an inactive timestamp activates it.
     let activates = false
-    let title = if dialog.is_stamp { t.add_timestamp.clone() } else { t.add_hours.clone() }
+    let title = match dialog.kind {
+        .Stamp => t.add_timestamp.clone()
+        .Hours => t.add_hours.clone()
+        .Absence => t.add_absence.clone()
+    }
     if dialog.shown is .Some(e) {
         day = e.day
         note = e.note.clone()
         activates = e.inactive
-        if e.is_stamp() {
-            time = clock(e.minute())
-            title = if e.inactive { t.activate_timestamp.clone() } else { t.edit_timestamp.clone() }
-        } else {
-            negative = e.amount() < 0
-            duration = format_duration(if negative { 0 - e.amount() } else { e.amount() })
-            title = t.edit_hours.clone()
+        match e.value {
+            .At(_) => {
+                time = clock(e.minute())
+                title = if e.inactive { t.activate_timestamp.clone() } else { t.edit_timestamp.clone() }
+            }
+            .Amount(minutes) => {
+                negative = minutes < 0
+                duration = format_duration(if negative { 0 - minutes } else { minutes })
+                title = t.edit_hours.clone()
+            }
+            .Off { kind, days } => {
+                holiday = kind == .Holiday
+                half = days == HALF_DAY
+                title = t.edit_absence.clone()
+            }
         }
     }
 
     let out = "<dialog class='dialog' data-key='dialog-${dialog.key}' data-close='dialog-close' data-arg='${dialog.key}' aria-labelledby='dialog-title'>"
     out.push("<h2 id='dialog-title'>${esc(title)}</h2><form data-submit='dialog-save' novalidate>")
     if activates { out.push("<p class='hint'>${esc(t.activate_hint)}</p>") }
-    out.push("<label><span>${esc(t.date)}</span><input type='date' name='date' value='${iso(day)}' required></label>")
-    if dialog.is_stamp {
+    let is_range = dialog.kind == .Absence && dialog.shown is .None
+    if dialog.kind == .Absence { out.push(choice("kind", t.add_absence, [("vacation", t.vacation.clone(), !holiday), ("holiday", t.holiday.clone(), holiday)])) }
+    let date_label = if is_range { t.range_first.clone() } else { t.date.clone() }
+    out.push("<label><span>${esc(date_label)}</span><input type='date' name='date' value='${iso(day)}' required></label>")
+    if dialog.kind == .Stamp {
         out.push("<label><span>${esc(t.time)}</span><input type='time' name='time' value='$time' required autofocus></label>")
+    } else if dialog.kind == .Absence {
+        if is_range { out.push("<label><span>${esc(t.range_until)}</span><input type='date' name='until' value='${iso(day)}' required></label>") }
+        out.push(choice("part", t.days_header, [("full", t.whole_day.clone(), !half), ("half", t.half_day.clone(), half)]))
+        if is_range { out.push("<p class='hint absence-hint'>${esc(t.absence_hint)}</p>") }
+        let year = vacation_until(s.entries, year_of(day).last, s.settings)
+        let left = if year.balance() is .Some(days) {
+            "${fill(t.vacation_balance, ["${year.year}"])}: ${days_text(days, t, k.l)}"
+        } else {
+            fill(t.vacation_missing, ["${year.year}"])
+        }
+        out.push("<p class='hint vacation-left'>${esc(left)}</p>")
     } else {
         out.push("<fieldset class='segmented'><legend class='visually-hidden'>${esc(t.duration_sign)}</legend>")
         out.push("<label><input type='radio' name='sign' value='plus'${checked(!negative)}><span>+ ${esc(t.sign_add)}</span></label>")
@@ -331,15 +373,34 @@ priv fn dialog_view(dialog: Dialog, k: Look) -> str {
     out
 }
 
+/// Values with their names, of which one is chosen.
+priv fn choice(name: str, legend: str, options: [(str, str, bool)]) -> str {
+    let out = "<fieldset class='segmented'><legend class='visually-hidden'>${esc(legend)}</legend>"
+    for (value, label, on) in options {
+        out.push("<label><input type='radio' name='$name' value='$value'${checked(on)}><span>${esc(label)}</span></label>")
+    }
+    out.push("</fieldset>")
+    out
+}
+
 priv fn checked(on: bool) -> str { if on { " checked" } else { "" } }
 
 // --- Week and month ---
 
-priv fn totals(period: Period, label: str, s: State, k: Look) -> str {
+/// `facts` are about vacation and holidays.
+priv fn totals(period: Period, label: str, facts: Vec<Fact>, s: State, k: Look) -> str {
     let out = "<section class='card totals' aria-label='${esc(label)}'>"
     out.push(summary(period.worked(), period.due_target(), period.difference(), k))
     if period.range.last >= s.now.today {
         out.push("<p class='hint'>${esc(fill(k.t.due_hint, [format_duration(period.full_target())]))}</p>")
+    }
+    if !facts.is_empty() {
+        out.push("<dl class='facts absences'>")
+        for f in facts {
+            let kind = if f.strong { " class='strong'" } else { "" }
+            out.push("<div$kind><dt>${esc(f.label)}</dt><dd>${esc(days_text(f.days, k.t, k.l))}</dd></div>")
+        }
+        out.push("</dl>")
     }
     out.push("</section>")
     out
@@ -351,7 +412,7 @@ priv fn week_page(s: State, k: Look) -> str {
     let number = week_number(range.first)
     let title = fill(k.t.week_title, ["$number", k.l.short_date(range.first), k.l.short_date(range.last)])
     let out = navigation(s, k, "week", title)
-    out.push(totals(period, k.t.week_total, s, k))
+    out.push(totals(period, k.t.week_total, [], s, k))
     out.push(day_table(period.days, true, s, k))
     out
 }
@@ -360,7 +421,7 @@ priv fn month_page(s: State, k: Look) -> str {
     let range = month_of(s.shown_day())
     let month = summarize(s.entries, range, s.settings, s.now)
     let out = navigation(s, k, "month", k.l.month(range.first))
-    out.push(totals(month, k.t.month_total, s, k))
+    out.push(totals(month, k.t.month_total, absence_facts(month, s.entries, s.settings, k.t, k.l), s, k))
     out.push("<div class='actions'><button type='button' class='button export-pdf' data-action='month-pdf'>${esc(k.t.month_as_pdf)}</button></div>")
     out.push(alert(s.problem, k))
 
@@ -399,6 +460,7 @@ priv fn day_table(days: Vec<Day>, long_dates: bool, s: State, k: Look) -> str {
         out.push("<tr class='$kind' data-key='${iso(d.day)}'><th scope='row'><a href='#/day/${iso(d.day)}'>")
         out.push("<span>${esc(k.l.weekday_short(weekday(d.day)))} ${esc(date)}</span>")
         if d.state != .Complete { out.push("<small class='state ${state_class(d.state)}'>${esc(state_text(d.state, t))}</small>") }
+        for e in d.absences { out.push("<small class='absence-name'>${esc(absence_label(e, t))}</small>") }
         if !d.inactive.is_empty() {
             out.push("<small class='inactive-count'>${esc(fill(t.inactive_count, ["${d.inactive.len()}"]))}</small>")
         }
@@ -438,13 +500,14 @@ priv fn export_page(s: State, k: Look) -> str {
     let t = k.t
     let out = "<h1 tabindex='-1'>${esc(t.nav_export)}</h1><form class='card' data-submit='export' novalidate>"
     out.push("<div class='chips' role='group' aria-label='${esc(t.presets)}'>")
-    let presets: [(str, str); 4] = [
+    let presets: [(str, str); 5] = [
         ("this-week", t.preset_this_week.clone()), ("this-month", t.preset_this_month.clone()),
         ("last-month", t.preset_last_month.clone()), ("this-year", t.preset_this_year.clone()),
+        ("all", t.preset_all.clone()),
     ]
     for (id, name) in presets {
-        let range = preset_range(id, s.now.today)
-        let selected = s.form.first == iso(range.first) && s.form.last == iso(range.last)
+        let range = s.preset(id)
+        let selected = s.form.first == iso(range.first) && s.form.last == iso(range.last) && !(id == "all" && s.entries.is_empty())
         out.push("<button type='button' class='chip preset' aria-pressed='$selected' data-action='preset' data-arg='$id'>${esc(name)}</button>")
     }
     out.push("</div><label><span>${esc(t.range_first)}</span><input type='date' name='from' value='${esc(s.form.first)}' data-change='from'></label>")
@@ -454,7 +517,9 @@ priv fn export_page(s: State, k: Look) -> str {
         out.push("<label><input type='radio' name='format' value='${format.id()}'${checked(format == s.form.format)} data-change='format'>")
         out.push("<span>${format.label()}</span></label>")
     }
-    out.push("</fieldset>${alert(s.form.problem, k)}")
+    out.push("</fieldset>")
+    if s.form.format == .Json { out.push("<p class='hint json-hint'>${esc(t.json_hint)}</p>") }
+    out.push(alert(s.form.problem, k))
     if !s.form.done.is_empty() { out.push("<p class='success' role='status'>${esc(fill(t.exported, [s.form.done.clone()]))}</p>") }
     out.push("<button type='submit' class='button primary'>${esc(t.export_button)}</button></form>")
     out.push(import_card(s.imported, k))
@@ -472,15 +537,20 @@ priv fn import_card(state: ImportState, k: Look) -> str {
         .Ready(plan) => {
             out.push("<p class='import-plan' role='status'>${esc(fill(t.import_plan, ["${plan.added}", "${plan.changed}", "${plan.kept}"]))}</p>")
             if plan.bad > 0 { out.push("<p class='error'>${esc(fill(t.import_bad, ["${plan.bad}"]))}</p>") }
-            if plan.incoming.is_empty() {
+            if plan.unknown > 0 { out.push("<p class='error unknown'>${esc(fill(t.import_unknown, ["${plan.unknown}"]))}</p>") }
+            if plan.settings is .Some(_) {
+                out.push("<p class='chips'><button type='button' class='chip' aria-pressed='${plan.take_settings}' data-action='import-settings'>")
+                out.push("${if plan.take_settings { "<span aria-hidden='true'>\u{2713} </span>" } else { "" }}${esc(t.import_settings)}</button></p>")
+            }
+            if plan.is_empty() && plan.settings is .None {
                 out.push("<p>${esc(t.import_nothing)}</p>${choose_button(t)}")
             } else {
                 out.push("<div class='actions'><button type='button' class='button primary' data-action='import'>${esc(t.import_button)}</button>")
                 out.push("<button type='button' class='button' data-action='import-cancel'>${esc(t.cancel)}</button></div>")
             }
         }
-        .Done { added, changed } => {
-            out.push("<p class='success' role='status'>${esc(fill(t.import_done, ["$added", "$changed"]))}</p>${choose_button(t)}")
+        .Done { added, changed, settings } => {
+            out.push("<p class='success' role='status'>${esc(fill(t.import_done, ["$added", "$changed"]))}${if settings { " ${esc(t.import_settings_done)}" } else { "" }}</p>${choose_button(t)}")
         }
         .Failed(problem) => out.push("${alert(.Some(problem), k)}${choose_button(t)}")
         .Idle => out.push(choose_button(t))
@@ -506,6 +576,25 @@ priv fn settings_page(s: State, k: Look) -> str {
         out.push(" data-action='workday' data-arg='$i'>${esc(k.l.weekday_short(i))}</button>")
     }
     out.push("</div></fieldset></section>")
+
+    out.push("<section class='card vacation'><h2>${esc(t.vacation_settings)}</h2><p class='hint'>${esc(t.vacation_settings_hint)}</p>")
+    for year in s.vacation_years() {
+        let v = vacation_until(s.entries, year_of(std.time.days_from_civil(std.time.Date { year: year.to_i32(), month: 1, day: 1 })).last, s.settings)
+        let value = if v.allowance is .Some(days) { format_days(days) } else { "" }
+        let wrong = false
+        if s.vacation_wrong is .Some((of_year, text)) && of_year == year {
+            wrong = true
+            value = text.clone()
+        }
+        out.push("<label data-key='vacation-$year'><span>${esc(fill(t.vacation_days_label, ["$year"]))}</span>")
+        out.push("<input type='text' name='vacation-$year' inputmode='decimal' autocomplete='off' maxlength='8' aria-invalid='$wrong'")
+        out.push(" value='${esc(value)}' data-change='vacation-$year'>")
+        if wrong { out.push("<span class='error' role='alert'>${esc(t.error_vacation)}</span>") }
+        let entered = days_text(v.taken, t, k.l)
+        let state = if v.balance() is .Some(left) { fill(t.vacation_state, [entered, days_text(left, t, k.l)]) } else { fill(t.vacation_state_open, [entered]) }
+        out.push("<small class='hint'>${esc(state)}</small></label>")
+    }
+    out.push("</section>")
 
     out.push("<section class='card'><h2>${esc(t.language)}</h2><label><span class='visually-hidden'>${esc(t.language)}</span>")
     out.push("<select name='language' data-change='language'>")

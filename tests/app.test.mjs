@@ -35,7 +35,8 @@ class Browser {
             browser.#count = from.#count + 1000n;
         }
         browser.module = await createModule(source, {
-            offset: zurich, now: () => browser.now, random: () => [++browser.#count, 7n],
+            offset: zurich, now: () => browser.now, // Entries which are added together differ in the lowest bits.
+            random: () => [++browser.#count << 16n, 7n],
         });
         browser.hash = hash;
         browser.languages = languages;
@@ -75,7 +76,8 @@ class Browser {
         if (entries) {
             const isCurrent = entries.every(e => (this.entries.has(e.id) ? Date.parse(this.entries.get(e.id).modifiedAt) : 0) === e.expected);
             if (isCurrent) {
-                entries.forEach(e => this.entries.set(e.id, e.entry));
+                entries.forEach(e => e.entry ? this.entries.set(e.id, e.entry) : this.entries.delete(e.id));
+                this.settings = settings ?? this.settings;
             }
             return isCurrent;
         }
@@ -273,7 +275,7 @@ test('settings are stored and used', async () => {
     b.change('language', 'en');
     assert.equal(b.answer.lang, 'en-GB');
     assert.deepEqual(b.settings, {
-        work: { workdayMinutes: 504, workdays: ['Monday', 'Tuesday', 'Wednesday', 'Friday'] }, language: 'en',
+        work: { workdayMinutes: 504, workdays: ['Monday', 'Tuesday', 'Wednesday', 'Friday'] }, vacation: [], language: 'en',
     });
     b = await Browser.open({ from: b });
     assert.match(b.html, /<dd class='target'>0:00/);
@@ -310,15 +312,14 @@ function exportAs(b, format) {
     b.change('format', format);
     b.submit({});
     assert.match(b.html, /class='success'/);
-    assert.equal(b.file.name, `timekeeper_2026-12-01_2026-12-31.${format}`);
     return b.file.content;
 }
 
 test('CSV', async () => {
     const text = exportAs(await withData(), 'csv').toString('utf8');
     const lines = text.split('\r\n');
-    assert.equal(lines[0], '\ufeffid;kind;date;time;utcOffset;durationMinutes;note;modifiedAt;inactive');
-    assert.match(lines[1], /;Duration;2026-12-22;;;-45;a < b & c;2026-12-24T13:30:00\.000Z;false$/);
+    assert.equal(lines[0], '\ufeffid;kind;date;time;utcOffset;durationMinutes;note;modifiedAt;inactive;days');
+    assert.match(lines[1], /;Duration;2026-12-22;;;-45;a < b & c;2026-12-24T13:30:00\.000Z;false;$/);
     assert.match(lines[2], /;Timestamp;2026-12-23;08:00;\+01:00;;'=1\+1;/);
     assert.match(lines[3], /;"Zürich; ""x""";/);
     assert.equal(lines.length, 7);
@@ -327,7 +328,7 @@ test('CSV', async () => {
 test('JSON', async () => {
     const b = await withData();
     const data = JSON.parse(exportAs(b, 'json').toString('utf8'));
-    assert.deepEqual([data.formatVersion, data.from, data.to, data.entries.length], [1, '2026-12-01', '2026-12-31', 5]);
+    assert.deepEqual([data.formatVersion, data.from, data.to, data.entries.length], [1, '2026-12-22', '2026-12-23', 5]);
     assert.deepEqual(data.entries[1], b.list.find(e => e.id === data.entries[1].id));
 });
 
@@ -347,7 +348,8 @@ function unzip(content) {
 }
 
 test('Excel', async () => {
-    const files = unzip(exportAs(await withData(), 'xlsx'));
+    const b = await withData();
+    const files = unzip(exportAs(b, 'xlsx'));
     assert.deepEqual(Object.keys(files).sort(), [
         '[Content_Types].xml', '_rels/.rels', 'xl/_rels/workbook.xml.rels', 'xl/styles.xml', 'xl/workbook.xml',
         'xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml',
@@ -355,10 +357,17 @@ test('Excel', async () => {
     const days = files['xl/worksheets/sheet1.xml'];
     assert.match(days, /<c r="A24" s="2"><v>46379\.0<\/v><\/c><c r="B24" s="3"><v>46379\.0<\/v><\/c><c r="C24" s="4"><v>8\.5<\/v>/);
     assert.match(days, /<f>SUM\(C2:C32\)<\/f><v>7\.75<\/v>/);
-    assert.match(days, /<autoFilter ref="A1:I32"\/>/);
+    assert.match(days, /<autoFilter ref="A1:K32"\/>/);
+    assert.equal(b.file.name, 'timekeeper_2026-12-01_2026-12-31.xlsx');
     assert.match(files['xl/worksheets/sheet2.xml'], /a &lt; b &amp; c/);
-    assert.match(files['xl/workbook.xml'], /!\$A\$1:\$I\$32</);
+    assert.match(files['xl/workbook.xml'], /!\$A\$1:\$K\$32</);
 });
+
+// The text operators of all pages.
+function pdfPages(pdf) {
+    return [...pdf.toString('latin1').matchAll(/\/Length (\d+) \/Filter \/FlateDecode >>\nstream\n/g)].map(m =>
+        inflateSync(pdf.subarray(m.index + m[0].length, m.index + m[0].length + Number(m[1]))).toString('latin1'));
+}
 
 test('PDF', async () => {
     const b = await withData();
@@ -371,8 +380,7 @@ test('PDF', async () => {
     assert.ok(text.startsWith('xref\n', table));
     [...text.slice(table).matchAll(/^(\d{10}) 00000 n/gm)].forEach((entry, i) =>
         assert.ok(text.startsWith(`${i + 1} 0 obj\n`, Number(entry[1]))));
-    const pages = [...text.matchAll(/\/Length (\d+) \/Filter \/FlateDecode >>\nstream\n/g)].map(m =>
-        inflateSync(pdf.subarray(m.index + m[0].length, m.index + m[0].length + Number(m[1]))).toString('latin1'));
+    const pages = pdfPages(pdf);
     assert.ok(pages.length >= 1);
     assert.ok(pages[0].includes('08:00\x9612:00') && pages[0].includes('Z\xfcrich;'));
     assert.ok(pages.join('').includes('? L\xf3dz \\(a\\\\b\\)'));
@@ -445,7 +453,7 @@ test('an export of the original Timekeeper is imported without deleted and damag
 
 test('other files are rejected, and nothing is shown as imported unless it is stored', async () => {
     const b = await Browser.open({ hash: '#/export' });
-    for (const text of ['', 'x', '[]', '{}', '{"formatVersion":2,"entries":[]}', '{"formatVersion":1}', '{"formatVersion":1,"entries":7}', '{"formatVersion":1,"entries":[{}']) {
+    for (const text of ['', 'x', '[]', '{}', '{"formatVersion":1}', '{"formatVersion":1,"entries":7}', '{"formatVersion":1,"entries":[{}']) {
         b.send({ type: 'import', text });
         assert.match(b.html, /role='alert'>Diese Datei/, text);
     }
@@ -457,6 +465,170 @@ test('other files are rejected, and nothing is shown as imported unless it is st
     assert.equal(b.entries.size, 0);
     b.open('#/week/2026-12-23');
     assert.match(b.html, /<dd class='worked'>0:00/);
+});
+
+// --- Vacation and public holidays ---
+
+async function withVacation() {
+    const b = await Browser.open({ hash: '#/settings' });
+    b.change('vacation-2026', '25,5');
+    b.open('#/day/2026-12-21');
+    b.click('add-absence');
+    b.submit({ kind: 'holiday', date: '2026-12-25', until: '2026-12-26', part: 'full', note: 'Weihnachten' });
+    b.click('add-absence');
+    b.submit({ kind: 'vacation', date: '2026-12-21', until: '2026-12-31', part: 'full', note: '' });
+    return b;
+}
+
+test('vacation is entered for the workdays of a range and can be taken back at once', async () => {
+    const b = await withVacation();
+    const days = kind => b.list.filter(e => e.kind === kind).map(e => e.date.slice(8)).join();
+    assert.equal(days('Holiday'), '25,26');
+    assert.equal(days('Vacation'), '21,22,23,24,28,29,30,31');
+    assert.equal(new Set(b.list.map(e => e.id)).size, 10);
+    assert.match(b.html, /Ferien: 8 Tage eingetragen/);
+    assert.match(b.html, /<dd class='target'>0:00/);
+    b.click('edit');
+    b.now += 1000;
+    b.submit({ kind: 'vacation', date: '2026-12-21', part: 'half', note: '' });
+    b.open('#/day/2026-12-22');
+    b.click('edit');
+    b.click('dialog-delete');
+    b.open('#/day/2026-12-28');
+    b.click('add-absence');
+    b.submit({ kind: 'vacation', date: '2027-01-04', until: '2027-01-05', part: 'full', note: '' });
+    b.open('#/day/2027-01-04');
+    b.click('edit');
+    b.now += 1000;
+    b.submit({ kind: 'vacation', date: '2027-01-04', part: 'half', note: '' });
+    assert.equal(b.entries.size, 11);
+    b.click('toast-undo');
+    assert.equal(b.entries.size, 9);
+});
+
+test('an absence is edited and deleted, and an impossible one is refused', async () => {
+    const b = await withVacation();
+    b.click('edit');
+    b.now += 1000;
+    b.submit({ kind: 'vacation', date: '2026-12-21', part: 'half', note: 'Zahnarzt' });
+    const entry = b.list.find(e => e.date === '2026-12-21');
+    assert.deepEqual([entry.days, entry.note], [0.5, 'Zahnarzt']);
+    assert.match(b.html, /<dd class='target'>4:00/);
+    b.click('edit');
+    b.click('dialog-delete');
+    assert.equal(b.entries.size, 9);
+    b.click('toast-undo');
+    assert.equal(b.entries.size, 10);
+    for (const [date, until, message] of [['2026-12-22', '2026-12-31', 'keinen Tag'], ['2026-12-05', '2026-12-06', 'keinen Tag'],
+        ['2026-12-05', '2026-12-04', 'höchstens ein Jahr'], ['2026-01-01', '2027-01-02', 'höchstens ein Jahr'], ['', '', 'gültiges Datum']]) {
+        b.click('add-absence');
+        b.submit({ kind: 'vacation', date, until, part: 'full', note: '' });
+        assert.match(b.html, new RegExp(`role='alert'>[^<]*${message}`));
+        b.click('dialog-close');
+    }
+    assert.equal(b.entries.size, 10);
+});
+
+test('month and settings show the balance', async () => {
+    const b = await withVacation();
+    b.open('#/month/2026-12-01');
+    assert.match(b.text, /Feiertage in diesem Zeitraum 2 Tage Ferien in diesem Zeitraum 8 Tage Ferienanspruch 2026 25\.5 Tage Ferien bezogen bis 31\.12\.2026 8 Tage Feriensaldo 2026 17\.5 Tage/);
+    b.open('#/settings');
+    assert.match(b.text, /Eingetragen: 8 Tage, übrig: 17\.5 Tage/);
+    b.change('vacation-2026', 'x');
+    assert.match(b.html, /value='x' data-change='vacation-2026'><span class='error'/);
+    assert.deepEqual(b.settings.vacation, [{ year: 2026, days: 25.5 }]);
+    b.change('vacation-2026', '');
+    assert.deepEqual(b.settings.vacation, []);
+});
+
+test('the reports contain vacation and holidays, and the balance at the end', async () => {
+    const b = await withVacation();
+    b.open('#/month/2026-12-01');
+    b.click('month-pdf');
+    const pages = pdfPages(b.file.content).join('');
+    for (const text of ['(Ferien)', '(Feiertag)', '(Weihnachten)', '(Feriensaldo 2026)', '(17.5 Tage)']) {
+        assert.ok(pages.includes(text), text);
+    }
+    assert.ok(pages.lastIndexOf('(Feriensaldo 2026)') > pages.lastIndexOf('(Total)'));
+
+    const files = unzip(exportAs(b, 'xlsx'));
+    const days = files['xl/worksheets/sheet1.xml'];
+    assert.match(days, /<f>SUM\(J2:J32\)<\/f><v>8\.0<\/v>.*<f>SUM\(K2:K32\)<\/f><v>2\.0<\/v>/);
+    assert.match(days, /Feriensaldo 2026<\/t><\/is><\/c><c r="D\d+" s="1"><v>17\.5<\/v>/);
+    assert.match(files['xl/worksheets/sheet2.xml'], />Feiertag<.*>Weihnachten</);
+    const csv = exportAs(b, 'csv').toString('utf8');
+    assert.match(csv, /;Vacation;2026-12-21;;;;;[^;]*;false;1\r\n/);
+    assert.match(csv, /;Holiday;2026-12-25;;;;Weihnachten;[^;]*;false;1\r\n/);
+});
+
+// --- The JSON file as a backup ---
+
+test('JSON takes everything with it: all entries and the settings', async () => {
+    const a = await withVacation();
+    a.open('#/add?date=2014-03-03&time=08:00&inactive=true&note=alt');
+    a.open('#/settings');
+    a.change('workday', '8:24');
+    a.click('workday', 4);
+    a.change('language', 'en');
+    const text = exportAs(a, 'json').toString('utf8');
+    assert.equal(a.file.name, 'timekeeper_2014-03-03_2026-12-31.json');
+
+    const b = await Browser.open({ hash: '#/export' });
+    b.send({ type: 'import', text });
+    assert.match(b.html, /Neu: 11, .*aria-pressed='true' data-action='import-settings'/s);
+    b.click('import');
+    assert.match(b.html, /Settings taken over/);
+    assert.deepEqual(b.settings, a.settings);
+    const sorted = x => x.list.sort((p, q) => p.id < q.id ? -1 : 1);
+    assert.deepEqual(sorted(b), sorted(a));
+    // Nothing is lost on the way through the other browser.
+    b.now = a.now;
+    assert.equal(exportAs(b, 'json').toString('utf8'), text);
+});
+
+test('the settings of a file can be refused, and a file without them changes none', async () => {
+    const text = exportAs(await withVacation(), 'json').toString('utf8');
+    const b = await Browser.open({ hash: '#/settings' });
+    b.change('vacation-2027', '20');
+    b.open('#/export');
+    b.send({ type: 'import', text });
+    b.click('import-settings');
+    b.click('import');
+    assert.deepEqual(b.settings.vacation, [{ year: 2027, days: 20 }]);
+    b.send({ type: 'import', text });
+    b.click('import');
+    assert.deepEqual(b.settings.vacation, [{ year: 2026, days: 25.5 }, { year: 2027, days: 20 }]);
+    const { settings, ...rest } = JSON.parse(text);
+    b.send({ type: 'import', text: JSON.stringify(rest) });
+    assert.doesNotMatch(b.html, /import-settings/);
+});
+
+test('a chosen period stays when the format changes', async () => {
+    const b = await withVacation();
+    b.open('#/export');
+    b.click('preset', 0);
+    b.change('format', 'json');
+    assert.match(b.html, /name='from' value='2026-12-21'/);
+    assert.match(b.html, /name='to' value='2026-12-27'/);
+});
+
+test('a file of a later version is read as far as possible, or refused with the reason', async () => {
+    const file = JSON.parse(exportAs(await withVacation(), 'json').toString('utf8'));
+    file.projects = [{ id: 1 }];
+    file.settings.theme = { dark: true };
+    file.settings.vacation[0].carryOver = 3;
+    file.entries.forEach(e => e.project = 1);
+    file.entries.push({ ...file.entries[0], id: 'new', kind: 'Overtime' });
+    const b = await Browser.open({ hash: '#/export' });
+    b.send({ type: 'import', text: JSON.stringify(file) });
+    assert.match(b.html, /Neu: 10, /);
+    assert.match(b.html, /neuere Version der App brauchen und ausgelassen werden: 1/);
+    b.click('import');
+    assert.equal(b.entries.size, 10);
+    assert.deepEqual(b.settings.vacation, [{ year: 2026, days: 25.5 }]);
+    b.send({ type: 'import', text: JSON.stringify({ ...file, formatVersion: 2 }) });
+    assert.match(b.html, /role='alert'>Diese Datei stammt von einer neueren Version/);
 });
 
 test('the about page shows the version, the date and the commit', async () => {

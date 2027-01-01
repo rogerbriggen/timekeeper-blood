@@ -93,10 +93,21 @@ jobs:
           git push --force origin "$BRANCH"
           # The CI does not start by itself for a pull request which a workflow opened. This comes first, because nothing is tried again
           # once the pull request exists.
-          gh workflow run ci.yml --ref "$BRANCH"
+          run="$(gh workflow run ci.yml --ref "$BRANCH")"
+          echo "$run"
 
           release="https://github.com/anomalyco/blood/releases/tag/v$VERSION"
-          url="$(gh pr create --base "$BASE" --head "$BRANCH" --title "Update Blood to $VERSION" --body "Updates Blood and its packages to [$VERSION]($release). If the CI fails, the release notes and their \`UPGRADE.md\` say what has to change in the code.")"
+          # GitHub does not list this run among the checks of the pull request, so the description shows its result. Without the event, the
+          # badge would be that of the run which waits for an approval.
+          ci="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/ci.yml"
+          cat > "$RUNNER_TEMP/body.md" <<BODY
+          Updates Blood and its packages to [$VERSION]($release).
+
+          [![CI]($ci/badge.svg?branch=$BRANCH&event=workflow_dispatch)](${run:-$ci}) [CI run of this update](${run:-$ci})
+
+          If it fails, the release notes and their \`UPGRADE.md\` say what has to change in the code.
+          BODY
+          url="$(gh pr create --base "$BASE" --head "$BRANCH" --title "Update Blood to $VERSION" --body-file "$RUNNER_TEMP/body.md")"
           echo "$url"
 
           # Only the latest version is of interest. The branches stay, in case somebody worked on them.

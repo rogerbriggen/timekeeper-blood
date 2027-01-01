@@ -149,8 +149,8 @@ node serve.mjs                            # http://localhost:8080/
 | Bloodshot, only for the video | By hand |
 
 `./update-blood.sh` does the same for Blood on your computer, in Linux or WSL. Blood changes its language before 1.0, so a pull request can
-fail in the CI and need changes to the code. The workflow needs *Settings > Actions > General > Allow GitHub Actions to create and approve pull
-requests* once.
+fail in the CI and need changes to the code. Its description shows the result of the CI, which GitHub does not list among its checks.
+The workflow needs *Settings > Actions > General > Allow GitHub Actions to create and approve pull requests* once.
 
 The about page shows the version from `core/package.blood`, the build date and the Git commit.
 

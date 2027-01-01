@@ -177,6 +177,9 @@ release. Blood changes its language before 1.0, so a pull request can fail in th
 result of the CI, which GitHub does not list among its checks. The workflow needs *Settings > Actions > General > Allow GitHub Actions to
 create and approve pull requests* once.
 
+CodeQL looks for security problems in the JavaScript and in the workflows. It does not know Blood, so only `blood check`, `blood lint` and the
+tests check the Blood code.
+
 The about page shows the version from `core/package.blood`, the build date and the Git commit.
 
 ## Structure

@@ -1,4 +1,4 @@
-# Dependabot does not know Blood; its version is updated by hand in workspace.blood and ci.yml.
+# Dependabot does not know Blood; update-blood.yml updates it.
 
 version: 2
 updates:

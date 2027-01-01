@@ -127,7 +127,7 @@ as well.
 
 ## Build
 
-Needs Blood 0.0.28, Clang, `wasm-ld` (package `lld`) and Node.js 22 or later. The CI uses Linux; on Windows the same works in WSL.
+Needs Blood in the version of `workspace.blood`, Clang, `wasm-ld` (package `lld`) and Node.js 22 or later. The CI uses Linux; on Windows the same works in WSL.
 
 ```sh
 blood check && blood lint && blood test   # the Blood code
@@ -138,6 +138,19 @@ node serve.mjs                            # http://localhost:8080/
 ```
 
 `node build.mjs --wasm <file>` takes a module which was compiled elsewhere.
+
+### Updates
+
+| What | How it is updated |
+| --- | --- |
+| Blood and its packages | [`update-blood.yml`](.github/workflows/update-blood.yml) opens a pull request every day if there is a new release |
+| GitHub Actions | Dependabot opens a pull request |
+| Node.js, Clang and `lld` in the CI | Nothing to do: every run takes the latest LTS version of Node.js and the packages of `ubuntu-latest` |
+| Bloodshot, only for the video | By hand |
+
+`./update-blood.sh` does the same for Blood on your computer, in Linux or WSL. Blood changes its language before 1.0, so a pull request can
+fail in the CI and need changes to the code. The workflow needs *Settings > Actions > General > Allow GitHub Actions to create and approve pull
+requests* once.
 
 The about page shows the version from `core/package.blood`, the build date and the Git commit.
 

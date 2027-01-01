@@ -14,11 +14,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  # The version has to be that of workspace.blood. The hash is that of the release in SHA256SUMS.txt.
-  BLOOD_VERSION: 0.0.28
-  BLOOD_SHA256: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
-
 jobs:
   build:
     name: Build and test
@@ -31,7 +26,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: lts/*
 
       # Blood compiles with Clang and links WebAssembly with wasm-ld, which is part of lld.
       - name: Install Clang and lld
@@ -41,12 +36,14 @@ jobs:
           clang --version
           wasm-ld --version
 
+      # The version is that of workspace.blood, and blood.sha256 has the hash of its archive. update-blood.sh changes both.
       - name: Install Blood
         run: |
-          archive="blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+          version="$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' workspace.blood)"
+          archive="blood-$version-linux-x86_64.tar.gz"
           cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -O "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$archive"
-          echo "$BLOOD_SHA256  $archive" | sha256sum -c -
+          curl -fsSL --retry 3 -O "https://github.com/anomalyco/blood/releases/download/v$version/$archive"
+          sha256sum -c "$GITHUB_WORKSPACE/blood.sha256"
           mkdir blood
           tar -xzf "$archive" -C blood
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"

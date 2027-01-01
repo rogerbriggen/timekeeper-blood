@@ -41,58 +41,62 @@ async function transaction(mode, run) {
 }
 
 export const loadAll = () => transaction('readonly', (tx, result) => {
-    const data = { entries: [], settings: null, links: [] };
+    const data = { entries: [], settings: null, settingsRevision: 0, links: [] };
     result(data);
     tx.objectStore('entries').getAll().onsuccess = event => data.entries = event.target.result;
     tx.objectStore('meta').get('settings').onsuccess = event => data.settings = event.target.result ?? null;
+    tx.objectStore('meta').get('settingsRevision').onsuccess = event => data.settingsRevision = event.target.result ?? 0;
     tx.objectStore('meta').get('links').onsuccess = event => data.links = event.target.result ?? [];
 });
 
-// Stores a change completely or not at all. Returns false without storing it if another window has changed what it
-// is based on: "expected" is the time of the stored version of the entry, 0 if there must not be one.
+// A change has one entry, several of them or none.
+export const entriesOf = change => change.entries ?? ('id' in change ? [change] : []);
+
+// Whether what the change is based on is still stored, so that it does not undo what another window has done since:
+// "expected" is the time of the stored version of an entry, 0 if there must not be one, and "settingsExpected" the
+// number of changes of the settings. "stored" has the times by id, this number and the links.
+export const isCurrent = (change, stored) => entriesOf(change).every(({ id, expected }) => (stored.times.get(id) ?? 0) === expected)
+    && (!change.settings || stored.settingsRevision === change.settingsExpected)
+    && (!change.links || JSON.stringify(stored.links) === JSON.stringify(change.linksBefore));
+
+// Stores a change completely or not at all. Returns false without storing it if it is not current.
 export const write = change => transaction('readwrite', (tx, result) => {
     const entries = tx.objectStore('entries');
     const meta = tx.objectStore('meta');
-    // What a newer version has stored next to the known settings stays.
-    const putSettings = settings => meta.get('settings').onsuccess = ({ target: { result: stored } }) =>
-        meta.put({ ...stored, ...settings }, 'settings');
-
+    const found = {};
+    const read = (name, request) => request.onsuccess = event => found[name] = event.target.result;
     if (change.entries) {
-        entries.getAll().onsuccess = ({ target: { result: stored } }) => {
-            const times = new Map(stored.map(entry => [entry.id, Date.parse(entry.modifiedAt)]));
-            const isCurrent = change.entries.every(({ id, expected }) => (times.get(id) ?? 0) === expected);
-            result(isCurrent);
-            if (isCurrent) {
-                change.entries.forEach(({ id, entry }) => entry ? entries.put(entry) : entries.delete(id));
-                if (change.settings) {
-                    putSettings(change.settings);
-                }
-            }
-        };
-        return;
+        read('entries', entries.getAll());
+    } else if ('id' in change) {
+        read('entry', entries.get(change.id));
     }
-    if (change.settings) {
-        putSettings(change.settings);
-        result(true);
-        return;
-    }
+    read('settings', meta.get('settings'));
+    read('settingsRevision', meta.get('settingsRevision'));
 
-    entries.get(change.id).onsuccess = ({ target: { result: stored } }) => {
-        meta.get('links').onsuccess = ({ target: { result: links } }) => {
-            const isCurrent = (stored ? Date.parse(stored.modifiedAt) : 0) === change.expected
-                && (!change.links || JSON.stringify(links ?? []) === JSON.stringify(change.linksBefore));
-            result(isCurrent);
-            if (!isCurrent) {
-                return;
-            }
-            if (change.entry) {
-                entries.put(change.entry);
+    // The requests are answered in this order, so this is the last one.
+    meta.get('links').onsuccess = ({ target: { result: links = [] } }) => {
+        const { settings, settingsRevision = 0 } = found;
+        const stored = found.entries ?? (found.entry ? [found.entry] : []);
+        const times = new Map(stored.map(entry => [entry.id, Date.parse(entry.modifiedAt)]));
+        const current = isCurrent(change, { times, settingsRevision, links });
+        result(current);
+        if (!current) {
+            return;
+        }
+        for (const { id, entry } of entriesOf(change)) {
+            if (entry) {
+                entries.put(entry);
             } else {
-                entries.delete(change.id);
+                entries.delete(id);
             }
-            if (change.links) {
-                meta.put(change.links, 'links');
-            }
-        };
+        }
+        if (change.settings) {
+            // What a newer version has stored next to the known settings stays.
+            meta.put({ ...settings, ...change.settings }, 'settings');
+            meta.put(settingsRevision + 1, 'settingsRevision');
+        }
+        if (change.links) {
+            meta.put(change.links, 'links');
+        }
     };
 });

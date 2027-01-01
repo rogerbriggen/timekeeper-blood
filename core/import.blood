@@ -16,6 +16,8 @@ pub struct ImportPlan {
     pub unknown: u64
     /// The settings after the import, if the file changes them.
     pub settings: Option<Settings>
+    /// The revision of the settings to which those of the file were added.
+    pub settings_revision: i64
     /// The user can keep the current ones.
     pub take_settings: bool
 }
@@ -34,11 +36,11 @@ pub enum ImportState {
 ///
 /// A file can come from a newer version. Fields which this one does not know are ignored, and what is missing
 /// changes nothing.
-pub fn plan_import(file: [u8], current: Vec<Entry>, settings: Settings) -> Result<ImportPlan, Problem> {
-    (try read_file(file, current, settings)).ok() ?? .Err(.Import)
+pub fn plan_import(file: [u8], current: Vec<Entry>, settings: Settings, revision: i64) -> Result<ImportPlan, Problem> {
+    (try read_file(file, current, settings, revision)).ok() ?? .Err(.Import)
 }
 
-priv fn read_file(file: [u8], current: Vec<Entry>, settings: Settings) -> Result<ImportPlan, Problem> fails { std.json.Bad } {
+priv fn read_file(file: [u8], current: Vec<Entry>, settings: Settings, revision: i64) -> Result<ImportPlan, Problem> fails { std.json.Bad } {
     let at = std.json.Cursor.new(file)
     let version = at.i64_or("formatVersion", 0)?
     if version > FORMAT_VERSION { return .Err(.ImportNewer) }
@@ -85,7 +87,7 @@ priv fn read_file(file: [u8], current: Vec<Entry>, settings: Settings) -> Result
         }
     }
 
-    let plan = ImportPlan { incoming: [], added: 0, changed: 0, kept, bad, unknown, settings: .None, take_settings: true }
+    let plan = ImportPlan { incoming: [], added: 0, changed: 0, kept, bad, unknown, settings: .None, settings_revision: revision, take_settings: true }
     for entry in found.values() {
         match here.lookup(entry.id) {
             .Some(expected) => {

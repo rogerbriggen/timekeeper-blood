@@ -35,6 +35,8 @@ pub enum Problem {
     Gone
     Save
     Changed
+    SettingsChanged
+    ImportChanged
     Export
     Import
     ImportNewer
@@ -135,6 +137,8 @@ pub struct Build {
 pub struct State {
     pub entries: Vec<Entry>
     pub settings: Settings
+    /// How often the stored settings were changed. Another window has changed them if it does not match.
+    settings_revision: i64
     /// The languages of the device.
     pub preferred: str
     /// Address of the app without the part after `#`.
@@ -177,6 +181,7 @@ pub fn State.new() -> State {
     State {
         entries: []
         settings: Settings.default()
+        settings_revision: 0
         preferred: ""
         address: ""
         route: .Day(.None)
@@ -281,6 +286,7 @@ priv fn State.read_data(mut s: State, at: std.json.Cursor) {
 
     let before = format_duration(s.settings.workday)
     s.settings = if (try at.opt_field("settings")).ok() is .Some(.Some(found)) { read_settings(found, Settings.default()) } else { Settings.default() }
+    s.settings_revision = (try at.i64_or("settingsRevision", 0)).ok() ?? 0
     // An input which the user has just edited keeps its text.
     if s.workday == before { s.workday = format_duration(s.settings.workday) }
 
@@ -467,7 +473,7 @@ priv fn State.store(mut s: State, move pending: Pending) {
             out.push("\"id\":${json_text(entry.id)},\"expected\":$expected,\"entry\":${entry_json(entry)}")
         }
         .Delete { id, expected } => out.push("\"id\":${json_text(id)},\"expected\":$expected,\"entry\":null")
-        .Settings(settings) => out.push("\"settings\":${settings_json(settings)}")
+        .Settings(settings) => out.push("\"settings\":${settings_json(settings)},\"settingsExpected\":${s.settings_revision}")
         .Link { entry, times } => {
             valid = is_valid(entry)
             out.push("\"id\":${json_text(entry.id)},\"expected\":0,\"entry\":${entry_json(entry)}")
@@ -483,7 +489,9 @@ priv fn State.store(mut s: State, move pending: Pending) {
                 push_write(mut out, item.entry, item.expected, false)
             }
             out.push("]")
-            if plan.take_settings && plan.settings is .Some(settings) { out.push(",\"settings\":${settings_json(settings)}") }
+            if plan.take_settings && plan.settings is .Some(settings) {
+                out.push(",\"settings\":${settings_json(settings)},\"settingsExpected\":${plan.settings_revision}")
+            }
         }
         .AddAll(entries) => {
             out.push("\"entries\":[")
@@ -543,7 +551,11 @@ priv fn State.finish_pending(mut s: State, ok: bool, changed: bool) needs { Zone
         // If the link could not be counted, there would be no limit; asking loses nothing.
         match done.change {
             .Link { entry, times: _ } => s.add = .Confirm(entry.clone())
-            .Import(_) => s.imported = .Failed(if changed { .Changed } else { .Save })
+            .Import(_) => s.imported = .Failed(if changed { .ImportChanged } else { .Save })
+            .Settings(_) => {
+                if changed { s.workday = format_duration(s.settings.workday) }
+                s.fail(if changed { .SettingsChanged } else { .Save })
+            }
             _ => s.fail(if changed { .Changed } else { .Save })
         }
         return
@@ -554,6 +566,7 @@ priv fn State.finish_pending(mut s: State, ok: bool, changed: bool) needs { Zone
         .Delete { id, expected: _ } => s.remove(id)
         .Settings(settings) => {
             s.settings = settings
+            s.settings_revision += 1
             s.workday = format_duration(s.settings.workday)
         }
         .Link { entry, times } => {
@@ -1103,7 +1116,7 @@ priv fn State.finish_file(mut s: State, name: str, ok: bool, cancelled: bool) {
 /// Only shows what would happen; the user confirms it.
 priv fn State.read_import(mut s: State, text: str) {
     if s.route != .Export || s.pending is .Some(_) { return }
-    s.imported = match plan_import(std.bytes.of_str(text), s.entries, s.settings) {
+    s.imported = match plan_import(std.bytes.of_str(text), s.entries, s.settings, s.settings_revision) {
         .Ok(plan) => .Ready(plan)
         .Err(problem) => .Failed(problem)
     }
@@ -1140,6 +1153,7 @@ priv fn State.take_over(mut s: State, move plan: ImportPlan) {
     let takes = plan.take_settings && plan.settings is .Some(_)
     if takes {
         s.settings = plan.settings ?? Settings.default()
+        s.settings_revision = plan.settings_revision + 1
         s.workday = format_duration(s.settings.workday)
     }
     s.imported = .Done { added: plan.added, changed: plan.changed, settings: takes }

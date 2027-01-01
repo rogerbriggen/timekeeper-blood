@@ -91,13 +91,13 @@ jobs:
           git commit -m "Update Blood to $VERSION"
           # Without a pull request, a branch of this name is only left over from a run which failed.
           git push --force origin "$BRANCH"
+          # The CI does not start by itself for a pull request which a workflow opened. This comes first, because nothing is tried again
+          # once the pull request exists.
+          gh workflow run ci.yml --ref "$BRANCH"
 
           release="https://github.com/anomalyco/blood/releases/tag/v$VERSION"
           url="$(gh pr create --base "$BASE" --head "$BRANCH" --title "Update Blood to $VERSION" --body "Updates Blood and its packages to [$VERSION]($release). If the CI fails, the release notes and their \`UPGRADE.md\` say what has to change in the code.")"
           echo "$url"
-
-          # The CI does not start by itself for a pull request which a workflow opened.
-          gh workflow run ci.yml --ref "$BRANCH"
 
           # Only the latest version is of interest. The branches stay, in case somebody worked on them.
           gh pr list --state open --json number,headRefName,isCrossRepository \

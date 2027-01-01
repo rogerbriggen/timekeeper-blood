@@ -49,6 +49,9 @@ timekeeper-blood-linux-x86_64/timekeeper-blood 9000     # another port
 It serves the files in the folder `app` next to it, and only to this computer. The entries stay in the browser, which keeps those of every
 address and port apart: use always the same port, and take entries from elsewhere with you as JSON.
 
+Everything which a browser opens at the same address and port can read the entries. So do not use the port for another program, and do not
+publish other projects with GitHub Pages under the same `github.io` name.
+
 ## Requirements
 
 What the app has to do, beyond what the other sections describe. Changes must keep to it, and new requirements belong here.
@@ -114,11 +117,14 @@ end of its period. What is left at the end of a year does not move to the next o
 
 The kinds are `Timestamp` (with `timestamp` and `isInactive`), `Duration` (with `durationMinutes`), `Vacation` and `Holiday` (with `days`), and
 `NoEntriesDismissed` and `NoBreakDismissed` for the [warnings](#warnings) which are dismissed on this date.
-`from` and `to` limit the entries, but the settings are always complete. So that the format can grow:
+`from` and `to` limit the entries, but the settings are always complete. The `id` of an entry is a UUID, for example
+`01a2a83e-87c0-7007-8000-000000010000`; the import leaves out and counts entries with another one as damaged. So that the format can grow:
 
 - New fields, settings and kinds of entries do not change `formatVersion`. The import ignores fields which it does not know, and it leaves out and
   counts entries of an unknown kind.
 - What is missing in a file changes nothing, so files of older versions can still be imported. A new field needs a default for them.
+- A setting which cannot be read changes nothing either: an allowance without `days`, or `workdays` with an unknown name. An empty list of
+  `workdays` is valid. Only an entry without `days` is a whole day.
 - Names and meanings which exist never change.
 - `formatVersion` is only raised if an older app would misunderstand a file. It then refuses the file and asks for an update.
 

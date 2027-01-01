@@ -46,7 +46,12 @@ priv fn read_file(file: [u8], current: Vec<Entry>, settings: Settings) -> Result
     let .Some(list) = at.opt_field("entries")? else { return .Err(.Import) }
 
     let here: Map<str, i64> = Map.with_capacity(current.len())
-    for e in current { let _ = here.put(e.id.clone(), e.modified) }
+    // Files of earlier imports could have UUIDs in capital letters. They keep their spelling, so that they are found.
+    let spelled: Map<str, str> = Map.new()
+    for e in current {
+        let _ = here.put(e.id.clone(), e.modified)
+        if (try std.Uuid.parse(e.id)).ok() is .Some(id) && id.text() != e.id { let _ = spelled.put(id.text(), e.id.clone()) }
+    }
 
     let bad: u64 = 0
     let kept: u64 = 0
@@ -63,6 +68,13 @@ priv fn read_file(file: [u8], current: Vec<Entry>, settings: Settings) -> Result
                 if kind.is_empty() || is_known_kind(kind) { bad += 1 } else { unknown += 1 }
             }
             .Some(entry) => {
+                // This app and the original give every entry a UUID. Only files are checked, so that nothing which is
+                // stored already disappears.
+                let .Some(id) = (try std.Uuid.parse(entry.id)).ok() else {
+                    bad += 1
+                    continue
+                }
+                entry.id = spelled.lookup(id.text()) ?? id.text()
                 let known = if found.get_view(entry.id) is .Some(other) { other.modified } else { here.lookup(entry.id) ?? -1 }
                 if entry.modified > known {
                     let _ = found.put(entry.id.clone(), entry)

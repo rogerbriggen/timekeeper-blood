@@ -436,6 +436,55 @@ test('of two versions the newer one stays, and entries which are only here as we
     assert.equal(b.entries.size, 2);
 });
 
+test('only entries with a UUID are imported, and an entry has the same one in every spelling', async () => {
+    const b = await Browser.open({ hash: '#/export' });
+    const id = '0f8fad5b-d9cb-469f-a165-70867728950e';
+    const entry = {
+        id, kind: 'Duration', date: '2026-07-01', timestamp: null, durationMinutes: 60, note: null,
+        modifiedAt: '2026-07-01T06:15:03.123+00:00', isInactive: false,
+    };
+    const bad = ['', '=1+1', 'a";b\r\n=2', `{${id}}`, id.replaceAll('-', ''), `${id}0`, id.replace('0f', '0g')];
+    b.send({ type: 'import', text: JSON.stringify({ formatVersion: 1, entries: [entry, ...bad.map(id => ({ ...entry, id }))] }) });
+    assert.match(b.html, /Neu: 1,/);
+    assert.match(b.html, new RegExp(`ausgelassen werden: ${bad.length}<`));
+    b.click('import');
+    assert.deepEqual(b.list.map(e => e.id), [id]);
+    b.send({ type: 'import', text: JSON.stringify({ formatVersion: 1, entries: [{ ...entry, id: id.toUpperCase() }] }) });
+    assert.match(b.html, /Neu: 0, geändert: 0, unverändert: 1/);
+
+    // Earlier versions have stored capital letters as they were.
+    const old = { ...entry, id: id.toUpperCase() };
+    const c = await Browser.open();
+    c.entries.set(old.id, old);
+    c.send({ type: 'data', ...c.data });
+    c.open('#/export');
+    c.send({ type: 'import', text: JSON.stringify({ formatVersion: 1, entries: [old, entry] }) });
+    assert.match(c.html, /Neu: 0, geändert: 0, unverändert: 2/);
+    c.send({ type: 'import', text: JSON.stringify({ formatVersion: 1, entries: [{ ...old, note: 'x', modifiedAt: '2026-07-02T00:00:00+00:00' }] }) });
+    assert.match(c.html, /Neu: 0, geändert: 1, unverändert: 0/);
+    c.click('import');
+    assert.deepEqual(c.list.map(e => [e.id, e.note]), [[old.id, 'x']]);
+});
+
+test('an entry with another id which is stored already stays', async () => {
+    const b = await Browser.open();
+    b.entries.set('old', { ...stamp('2026-12-24', '08:00'), id: 'old' });
+    b.send({ type: 'data', ...b.data });
+    b.click('edit');
+    b.submit({ date: '2026-12-24', time: '09:00', note: '' });
+    assert.deepEqual([b.list[0].id, b.list[0].timestamp], ['old', '2026-12-24T09:00:00+01:00']);
+});
+
+test('settings in a file which cannot be read change nothing', async () => {
+    const b = await Browser.open({ hash: '#/settings' });
+    b.change('vacation-2026', '25');
+    b.open('#/export');
+    for (const settings of [{ vacation: [{ year: 2026 }] }, { work: { workdays: ['Montag'] } }, { work: { workdays: ['Monday', 'Tusday'] } }]) {
+        b.send({ type: 'import', text: JSON.stringify({ formatVersion: 1, entries: [], settings }) });
+        assert.doesNotMatch(b.html, /data-action='import/, JSON.stringify(settings));
+    }
+});
+
 test('an export of the original Timekeeper is imported without deleted and damaged entries', async () => {
     const b = await Browser.open({ hash: '#/export' });
     const entry = {
@@ -443,7 +492,8 @@ test('an export of the original Timekeeper is imported without deleted and damag
         durationMinutes: null, note: null, modifiedAt: '2026-07-01T06:15:03.123+00:00', isDeleted: false, isInactive: false,
     };
     b.send({ type: 'import', text: JSON.stringify({ formatVersion: 1, exportedAt: '2026-07-02T06:15:03.1234567+00:00', from: '2026-07-01', to: '2026-07-31', entries: [
-        entry, { ...entry, id: 'b', isDeleted: true }, { ...entry, id: 'c', date: '2026-07-02' }, { ...entry, id: 'd', note: 'x'.repeat(501) }, null,
+        entry, ...[{ isDeleted: true }, { date: '2026-07-02' }, { note: 'x'.repeat(501) }]
+            .map((change, i) => ({ ...entry, id: entry.id.replace(/.$/, i), ...change })), null,
     ] }, null, 2) });
     assert.match(b.html, /Neu: 1,/);
     assert.match(b.html, /ausgelassen werden: 3/);
@@ -564,8 +614,11 @@ test('the reports contain vacation and holidays, and the balance at the end', as
 
 // --- Warnings ---
 
+// A UUID which ends with the date and the time.
+const idOf = (date, time) => `00000000-0000-7000-8000-${`${date}${time}`.replace(/\D/g, '')}`;
+
 const stamp = (date, time) => ({
-    id: `${date}-${time}`, kind: 'Timestamp', date, timestamp: `${date}T${time}:00+01:00`, durationMinutes: null, note: null,
+    id: idOf(date, time), kind: 'Timestamp', date, timestamp: `${date}T${time}:00+01:00`, durationMinutes: null, note: null,
     modifiedAt: `${date}T18:00:00.000+00:00`, isInactive: false,
 });
 
@@ -573,7 +626,7 @@ const stamp = (date, time) => ({
 async function withWarnings() {
     const b = await Browser.open();
     for (const [date, ...times] of [['2026-12-21', '08:00', '12:00', '13:00', '17:00'], ['2026-12-22', '08:00', '17:00']]) {
-        times.forEach(time => b.entries.set(`${date}-${time}`, stamp(date, time)));
+        times.forEach(time => b.entries.set(idOf(date, time), stamp(date, time)));
     }
     b.send({ type: 'data', ...b.data });
     return b;
@@ -792,7 +845,7 @@ test('ten years with many entries are exported and shown in time', async () => {
     for (let day = 0; day < 3650; day++) {
         const date = new Date(Date.UTC(2017, 0, 1 + day)).toISOString().slice(0, 10);
         for (const hour of ['08', '12', '13', '17']) {
-            entries.push({ id: `${date}-${hour}`, kind: 'Timestamp', date, timestamp: `${date}T${hour}:00:00+01:00`, durationMinutes: null, note: 'work', modifiedAt: `${date}T18:00:00.000+00:00`, isInactive: false });
+            entries.push({ id: idOf(date, `${hour}:00`), kind: 'Timestamp', date, timestamp: `${date}T${hour}:00:00+01:00`, durationMinutes: null, note: 'work', modifiedAt: `${date}T18:00:00.000+00:00`, isInactive: false });
         }
     }
     b.send({ type: 'data', entries, settings: null, links: [] });

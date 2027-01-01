@@ -91,11 +91,36 @@ test "a note which a spreadsheet could run is neutralized in CSV" {
     let entry = hours("2026-12-24", 30)
     for (note, field) in [
         ("=1", ";'=1;"), (" +1", ";' +1;"), ("\u{ff1d}1", ";'\u{ff1d}1;"), ("a=1", ";a=1;"), ("", ";;"), ("a;\"b\"", ";\"a;\"\"b\"\"\";"),
+        // Another separator than `;` must not turn a part of the note into a formula.
+        ("a,=1,b", ";a,'=1,b;"), ("a, -1", ";a,' -1;"), ("a\t@b", ";a\t'@b;"), ("a,\"=1", ";\"a,'\"\"=1\";"), ("a\n+1", ";\"a\n'+1\";"),
+        ("a, b - c, 1=1 ", ";a, b - c, 1=1 ;"), ("a, ", ";a, ;"),
     ] {
         entry.note = note.clone()
         let text = std.text.from_utf8_lossy(export_csv([entry.clone()]))
         assert text.contains(";30$field")
     }
+}
+
+test "an id cannot break out of its field in CSV" {
+    let entry = hours("2026-12-24", 30)
+    for (id, field) in [("=1", "'=1;Duration;"), ("a;b\"\r\n=2", "\"a;b\"\"\r\n'=2\";Duration;"), ("01a2a83e-87c0", "01a2a83e-87c0;Duration;")] {
+        entry.id = id.clone()
+        let text = std.text.from_utf8_lossy(export_csv([entry.clone()]))
+        assert text.contains("\r\n$field")
+    }
+}
+
+test "an allowance without days and unknown workdays change nothing" {
+    let base = Settings.default()
+    base.set_allowance(2026, .Some(2500))
+    for bad in ["{\"vacation\":[{\"year\":2026}]}", "{\"vacation\":[{\"year\":2026,\"days\":null,\"carryOver\":3}]}",
+        "{\"work\":{\"workdays\":[\"Montag\"]}}", "{\"work\":{\"workdays\":[\"Monday\",\"tuesday\"]}}", "{\"work\":{\"workdays\":null}}"] {
+        assert read_settings(std.json.Cursor.new(std.bytes.of_str(bad)), base) == base
+    }
+    // The user can switch off every day.
+    let none = read_settings(std.json.Cursor.new(std.bytes.of_str("{\"work\":{\"workdays\":[]}}")), base)
+    assert none.workdays == [false, false, false, false, false, false, false]
+    assert read_settings(std.json.Cursor.new(std.bytes.of_str(settings_json(none))), Settings.default()) == none
 }
 
 test "characters which the PDF fonts do not have are replaced" {

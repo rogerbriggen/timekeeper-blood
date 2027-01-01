@@ -13,4 +13,4 @@ updates:
     groups:
       GitHub-actions:
         patterns:
-          - "actions/*"
+          - "*"

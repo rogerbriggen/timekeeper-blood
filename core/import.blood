@@ -76,6 +76,11 @@ priv fn read_file(file: [u8], current: Vec<Entry>, settings: Settings, revision:
                     bad += 1
                     continue
                 }
+                // 0 stands for an entry which does not exist, and nothing was recorded before 1970.
+                if entry.modified <= 0 {
+                    bad += 1
+                    continue
+                }
                 entry.id = spelled.lookup(id.text()) ?? id.text()
                 let known = if found.get_view(entry.id) is .Some(other) { other.modified } else { here.lookup(entry.id) ?? -1 }
                 if entry.modified > known {

@@ -67,6 +67,7 @@ pub struct Texts {
     pub error_import: str
     pub error_import_changed: str
     pub error_import_newer: str
+    pub error_import_too_large: str
     pub error_nothing_to_mark: str
     pub error_range: str
     pub error_save: str
@@ -317,6 +318,7 @@ priv fn english() -> Texts {
         error_import: "This file is not a JSON export of Timekeeper."
         error_import_changed: "Something was changed in another window after this file was chosen, so nothing was imported. Please choose the file again."
         error_import_newer: "This file was created by a newer version of the app. Please update the app first."
+        error_import_too_large: "This file is too large for an import."
         error_nothing_to_mark: "There is no day to enter: only free days, public holidays or days which are entered already."
         error_range: "The end date must not be before the start date, and the range must not exceed 10 years."
         error_save: "Saving failed. Please try again."
@@ -537,6 +539,7 @@ priv fn german() -> Texts {
         error_import: "Diese Datei ist kein JSON-Export von Timekeeper."
         error_import_changed: "In einem anderen Fenster wurde etwas geändert, nachdem diese Datei gewählt wurde. Darum wurde nichts importiert. Bitte wähle die Datei erneut."
         error_import_newer: "Diese Datei stammt von einer neueren Version der App. Bitte aktualisiere zuerst die App."
+        error_import_too_large: "Diese Datei ist zu gross für einen Import."
         error_nothing_to_mark: "Es gibt keinen Tag einzutragen: nur freie Tage, Feiertage oder bereits eingetragene Tage."
         error_range: "Das Enddatum darf nicht vor dem Startdatum liegen, und der Zeitraum darf höchstens 10 Jahre umfassen."
         error_save: "Speichern fehlgeschlagen. Bitte versuche es erneut."

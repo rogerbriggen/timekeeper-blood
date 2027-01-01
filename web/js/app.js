@@ -115,8 +115,9 @@ async function save({ name, type }, content) {
 
 // A file which cannot be read is treated like one which is not an export.
 async function readFile(file) {
-    const text = file.size <= MAX_IMPORT ? await file.text().catch(() => '') : '';
-    return { type: 'import', text };
+    const tooLarge = file.size > MAX_IMPORT;
+    const text = tooLarge ? '' : await file.text().catch(() => '');
+    return { type: 'import', text, tooLarge };
 }
 
 function startToast(id) {

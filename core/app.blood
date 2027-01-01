@@ -40,6 +40,7 @@ pub enum Problem {
     Export
     Import
     ImportNewer
+    ImportTooLarge
     AbsenceRange
     NothingToMark
     LinkDate
@@ -228,7 +229,7 @@ pub fn State.handle(mut s: State, event: [u8], moment: Moment) -> str needs { Zo
         "stored" => s.finish_pending(flag_of(at, "ok"), flag_of(at, "changed"))
         "saved" => s.finish_file(text_of(at, "name"), flag_of(at, "ok"), flag_of(at, "cancelled"))
         "copied" => s.copied = .Some(flag_of(at, "ok"))
-        "import" => s.read_import(text_of(at, "text"))
+        "import" => s.read_import(text_of(at, "text"), flag_of(at, "tooLarge"))
         "toast-end" => s.end_toast(text_of(at, "id"))
         "update-available" => s.update_available = true
         _ => {}
@@ -801,7 +802,7 @@ priv fn State.delete_shown(mut s: State) {
     s.store(Pending { change, text: s.texts().entry_deleted, undo: .Some(.Restore(entry)), go: "", replace: false })
 }
 
-/// Opens the dialog again with the version of another window, so that the user sees what would be deleted.
+/// Opens the dialog again with the version of another window, so that the user sees what would be changed or deleted.
 priv fn State.show_changed(mut s: State, entry: Entry) {
     s.dialog = .None
     if dialog_kind(entry) is .Some(kind) { s.open_dialog(kind, .Some(entry.clone())) }
@@ -810,6 +811,12 @@ priv fn State.show_changed(mut s: State, entry: Entry) {
 
 priv fn State.save_dialog(mut s: State, at: std.json.Cursor) needs { Zone } {
     let .Some(fields) = (try at.opt_field("fields")).ok() ?? .None else { return }
+    let shown: Option<Entry> = if s.dialog is .Some(d) { d.shown.clone() } else { .None }
+    if shown is .Some(entry) && s.find(entry.id) is .Some(current) && dialog_kind(current) != dialog_kind(entry) {
+        // An import in another window can make something else of an entry. The fields of this dialog do not fit it then.
+        s.show_changed(current)
+        return
+    }
     let .Some(dialog) = std.mem.replace(mut s.dialog, .None) else { return }
     let result = if dialog.kind == .Absence { s.read_absence(dialog, fields) } else { s.read_dialog(dialog, fields) }
     let day = dialog.day
@@ -1163,9 +1170,13 @@ priv fn State.finish_file(mut s: State, name: str, ok: bool, cancelled: bool) {
 
 // --- Import ---
 
-/// Only shows what would happen; the user confirms it.
-priv fn State.read_import(mut s: State, text: str) {
+/// Only shows what would happen; the user confirms it. The browser does not read a file which is too large.
+priv fn State.read_import(mut s: State, text: str, too_large: bool) {
     if s.route != .Export || s.pending is .Some(_) { return }
+    if too_large {
+        s.imported = .Failed(.ImportTooLarge)
+        return
+    }
     s.imported = match plan_import(std.bytes.of_str(text), s.entries, s.settings, s.settings_revision) {
         .Ok(plan) => .Ready(plan)
         .Err(problem) => .Failed(problem)

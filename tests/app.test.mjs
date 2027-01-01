@@ -329,6 +329,25 @@ test('undo removes what this window has changed, but not what another one has', 
     }
 });
 
+test('undo counts all kept entries, also if another one is changed at the same moment', async () => {
+    const a = await Browser.open({ languages: 'en' });
+    a.click('add-absence');
+    a.submit({ kind: 'vacation', date: '2026-12-24', until: '2026-12-30', part: 'full', note: '' });
+    const b = await Browser.open({ from: a });
+    const change = date => {
+        b.open(`#/day/${date}`);
+        b.now += 1000;
+        b.click('edit');
+        b.submit({ kind: 'vacation', date, part: 'half', note: '' });
+    };
+    change('2026-12-24');
+    a.reload();
+    change('2026-12-25');
+    a.click('toast-undo');
+    assert.deepEqual(a.list.map(e => e.date), ['2026-12-24', '2026-12-25']);
+    assert.match(a.html, /not removed: 2</);
+});
+
 test('links add two timestamps and then ask', async () => {
     let b = await Browser.open({ hash: '#/add?time=08:15&note=a%20b' });
     assert.equal(b.list[0].timestamp, '2026-12-24T08:15:00+01:00');

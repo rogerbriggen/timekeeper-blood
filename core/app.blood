@@ -101,7 +101,8 @@ priv enum Change {
     Import(ImportPlan)
     /// All of them or none.
     AddAll(Vec<Entry>)
-    RemoveAll(Vec<Entry>)
+    /// `asked` also has those which stay because another window has changed them.
+    RemoveAll { entries: Vec<Entry>, asked: Vec<Entry> }
 }
 
 /// What happens as soon as the change is stored.
@@ -501,7 +502,7 @@ priv fn State.store(mut s: State, move pending: Pending) {
             }
             out.push("]")
         }
-        .RemoveAll(entries) => {
+        .RemoveAll { entries, asked: _ } => {
             out.push("\"entries\":[")
             for i in 0..entries.len() {
                 if i > 0 { out.push(",") }
@@ -555,7 +556,7 @@ priv fn State.finish_pending(mut s: State, ok: bool, changed: bool) needs { Zone
                 .Some(current) => s.show_changed(current)
                 .None => s.dialog = .None
             }
-            .RemoveAll(entries) if changed => {
+            .RemoveAll { entries, asked } if changed => {
                 // The entries are up to date now, so this leaves out the changed ones. Without any of them it would
                 // only fail again.
                 let same = true
@@ -563,7 +564,7 @@ priv fn State.finish_pending(mut s: State, ok: bool, changed: bool) needs { Zone
                     let is_same = s.find(e.id) is .Some(current) && current.modified == e.modified
                     same = same && is_same
                 }
-                if same { s.fail(.Changed) } else { s.remove_unchanged(entries) }
+                if same { s.fail(.Changed) } else { s.remove_unchanged(asked) }
             }
             .Settings(_) => {
                 if changed { s.workday = format_duration(s.settings.workday) }
@@ -593,7 +594,7 @@ priv fn State.finish_pending(mut s: State, ok: bool, changed: bool) needs { Zone
         .AddAll(entries) => {
             for entry in entries { s.entries.push(entry.clone()) }
         }
-        .RemoveAll(entries) => {
+        .RemoveAll { entries, asked: _ } => {
             for entry in entries { s.remove(entry.id) }
         }
     }
@@ -721,7 +722,7 @@ priv fn State.restore_warning(mut s: State, text: str) {
     // After an import the same warning can be dismissed more than once.
     let entries: Vec<Entry> = []
     for e in day.dismissed { if e.value == .Dismissed(warning) { entries.push(e.clone()) } }
-    if !entries.is_empty() { s.store(Pending { change: .RemoveAll(entries), text: "", undo: .None, go: "", replace: false }) }
+    if !entries.is_empty() { s.store(Pending { change: .RemoveAll { asked: entries.clone(), entries }, text: "", undo: .None, go: "", replace: false }) }
 }
 
 priv fn State.undo(mut s: State, id: str) {
@@ -753,7 +754,7 @@ priv fn State.remove_unchanged(mut s: State, entries: Vec<Entry>) {
     }
     let text = if kept > 0 { fill(s.texts().undo_kept, ["$kept"]) } else { "" }
     if !unchanged.is_empty() {
-        s.store(Pending { change: .RemoveAll(unchanged), text, undo: .None, go: "", replace: false })
+        s.store(Pending { change: .RemoveAll { entries: unchanged, asked: entries.clone() }, text, undo: .None, go: "", replace: false })
     } else if kept > 0 {
         s.show_toast(text, .None)
     }

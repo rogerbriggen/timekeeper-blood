@@ -137,10 +137,13 @@ priv fn entries_sheet(entries: Vec<Entry>, t: Texts) -> Sheet {
         t.date.clone(), t.xlsx_kind.clone(), t.time.clone(), t.xlsx_duration.clone(), t.days_header.clone(), t.note.clone(), t.xlsx_id.clone(),
     ]))
     for e in entries {
+        // A dismissed warning is nothing which was recorded.
+        if e.value is .Dismissed(_) { continue }
         let kind = match e.value {
             .At(_) => text_cell(if e.inactive { t.kind_inactive } else { t.kind_timestamp })
             .Amount(_) => text_cell(t.kind_duration)
             .Off { kind: absence, days: _ } => text_cell(absence_name(absence, t))
+            .Dismissed(_) => Cell.Empty
         }
         rows.push([
             .Number { style: DATE, value: (e.day + EXCEL_EPOCH).to_f64() }

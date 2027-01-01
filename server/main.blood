@@ -1,0 +1,58 @@
+/// Serves the folder `app` next to the program on this computer: timekeeper-blood [port]
+///
+/// It only hands out files. The entries stay in the browser, like with every other server.
+namespace timekeeper_server
+
+/// The browser keeps the entries of every port apart, so the default must never change.
+pub const DEFAULT_PORT: u16 = 8080
+
+/// The video is the largest file. It has to fit, because files are read completely before they are sent.
+priv const MAX_FILE: u64 = 67_108_864
+
+/// `root` is the folder with the files.
+pub layer Files(root: str): http.App needs { std.sys.Fs } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 0)?
+        b.add(.Get, "/*path", 1)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(answer) { return answer }
+        let .Ok(path) = try std.text.from_utf8_slice(req.path()) else { return http.Response.text(400, "Bad request\n") }
+        // The browser asks every time whether a file has changed, otherwise an update would not arrive.
+        let options = http.FileOptions { cache_control: .Some("no-cache"), max_buffered_bytes: MAX_FILE }
+        http.serve_file(std.path.OsPath.from_str(root), path, req, options)
+    }
+}
+
+/// `.None` if it is not a number from 1 to 65535.
+pub fn parse_port(text: str) -> Option<u16> {
+    let number = (try std.num.parse_u64(text)).ok() ?? 0
+    if number >= 1 && number <= 65_535 { .Some(number.to_u16()) } else { .None }
+}
+
+/// The folder with the files, wherever the program is started from.
+priv fn app_folder() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    std.path.join(std.path.parent(std.sys.Fs.resolve("/proc/self/exe")?)?, "app")
+}
+
+pub fn main() fails { std.sys.IoError, std.NotFound, http.RouteConflict } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let port: Option<u16> = if args.is_empty() { .Some(DEFAULT_PORT) } else { parse_port(args[0]) }
+        let .Some(number) = port else {
+            std.sys.Stdio.eprintln("Usage: timekeeper-blood [port]")
+            std.sys.Process.exit(2)
+            return
+        }
+        let root = app_folder()?
+        provide { Files(root) } {
+            let listener = http.listen(number)?
+            defer { std.sys.Net.close(move listener) ?? () }
+            let signals = std.sys.Signals.open([.Int, .Term])?
+            defer signals.close() ?? ()
+            std.sys.Stdio.write_out("Timekeeper: http://localhost:$number/  (Ctrl+C stops it)\n")?
+            http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => .Continue })?
+        }
+    }
+}

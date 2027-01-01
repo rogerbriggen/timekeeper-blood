@@ -66,7 +66,10 @@ jobs:
       - name: Build the app
         run: node build.mjs
 
-      - name: Test the WebAssembly module
+      - name: Build the program for Linux
+        run: node build-linux.mjs
+
+      - name: Test the WebAssembly module and the program for Linux
         run: node --test
 
       - name: Upload the app
@@ -74,6 +77,13 @@ jobs:
         with:
           name: timekeeper-blood
           path: dist
+          if-no-files-found: error
+
+      - name: Upload the program for Linux
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: timekeeper-blood-linux-x86_64
+          path: dist-linux/*.tar.gz
           if-no-files-found: error
 
       - name: Upload the app for GitHub Pages

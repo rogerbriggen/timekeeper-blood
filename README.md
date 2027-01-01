@@ -14,7 +14,8 @@ visit the app also works offline and can be installed.
 - Stamp in and out, add or edit timestamps and hours, with undo
 - Day, week and month with target and difference
 - Vacation and public holidays, as whole or half days, with a vacation allowance per year and its balance
-- Reports as Excel and PDF, raw data as CSV
+- Warnings for workdays without entries or without a break, which a click dismisses
+- Reports as Excel and PDF with one page for each month, raw data as CSV
 - Backup of everything as JSON, which can be imported again, also from the original timekeeper
 - German and English, light and dark
 - Links which add a timestamp
@@ -27,10 +28,54 @@ visit the app also works offline and can be installed.
 The app is at **https://rogerbriggen.github.io/timekeeper-blood/**. Every merge to `main` publishes it there with GitHub Pages, after all tests
 have passed. Installed apps offer the new version the next time they are opened.
 
+For Linux there is also a program which brings its own web server, see [Linux](#linux).
+
 To host it yourself, take the artifact `timekeeper-blood` of a successful [CI run](../../actions/workflows/ci.yml). Any web server for
 static files can serve it, also in a subfolder. Opening `index.html` as a file does not work, and everything except `localhost` needs HTTPS.
 
 A fork needs *Settings > Pages > Source: GitHub Actions* once, otherwise its publishing job fails.
+
+## Linux
+
+The artifact `timekeeper-blood-linux-x86_64` of a successful [CI run](../../actions/workflows/ci.yml) contains an archive with the app as a
+program. It needs no installation, only glibc 2.34 or later, for example Ubuntu 22.04 or Debian 12.
+
+```sh
+tar -xzf timekeeper-blood-linux-x86_64.tar.gz
+timekeeper-blood-linux-x86_64/timekeeper-blood          # http://localhost:8080/
+timekeeper-blood-linux-x86_64/timekeeper-blood 9000     # another port
+```
+
+It serves the files in the folder `app` next to it, and only to this computer. The entries stay in the browser, which keeps those of every
+address and port apart: use always the same port, and take entries from elsewhere with you as JSON.
+
+## Requirements
+
+What the app has to do, beyond what the other sections describe. Changes must keep to it, and new requirements belong here.
+
+### Warnings
+
+- A workday gets a warning if nothing is recorded on it, so neither a timestamp which counts nor hours.
+- A workday with a target of more than 5 hours gets a warning if it has only 2 timestamps, because the break is missing.
+- The target is that after vacation and public holidays. A day whose target is 0 never gets a warning.
+- Only past days get one: today is not over yet. Days before the first entry ever recorded do not get one either.
+- The day, the week, the month and the PDF show the warnings.
+- A click on the warning dismisses it for this day. That can be undone, and the day offers to show it again. A dismissed warning is not in the
+  PDF.
+- Only this warning is dismissed: if the day later gets the other one, it is shown.
+- Dismissed warnings are stored like entries, so they are in the JSON backup.
+
+### PDF
+
+- A report which covers more than 31 days, for example "This year" and "Everything", has one page for each month with the total of the month.
+  The total of the whole period and the vacation follow on the last page.
+- Up to 31 days stay together on one page, also if they belong to two months.
+- If a month has many notes, its table is set tighter so that it still fits on its page. Nothing is ever left out: only if a month does not
+  fit in the smallest size, it continues on another page.
+
+### Builds
+
+- Every CI run offers the web app and the program for Linux (x86-64) as artifacts.
 
 ## Links
 
@@ -67,7 +112,8 @@ end of its period. What is left at the end of a year does not move to the next o
 }
 ```
 
-The kinds are `Timestamp` (with `timestamp` and `isInactive`), `Duration` (with `durationMinutes`), `Vacation` and `Holiday` (with `days`).
+The kinds are `Timestamp` (with `timestamp` and `isInactive`), `Duration` (with `durationMinutes`), `Vacation` and `Holiday` (with `days`), and
+`NoEntriesDismissed` and `NoBreakDismissed` for the [warnings](#warnings) which are dismissed on this date.
 `from` and `to` limit the entries, but the settings are always complete. So that the format can grow:
 
 - New fields, settings and kinds of entries do not change `formatVersion`. The import ignores fields which it does not know, and it leaves out and
@@ -86,7 +132,8 @@ Needs Blood 0.0.28, Clang, `wasm-ld` (package `lld`) and Node.js 22 or later. Th
 ```sh
 blood check && blood lint && blood test   # the Blood code
 node build.mjs                            # builds the app into dist/
-node --test                               # tests the compiled module
+node build-linux.mjs                      # packs it as a program for Linux into dist-linux/, only on Linux
+node --test                               # tests the compiled module and the program for Linux
 node serve.mjs                            # http://localhost:8080/
 ```
 
@@ -100,8 +147,9 @@ The about page shows the version from `core/package.blood`, the build date and t
 | --- | --- |
 | `core/` | Everything the app does, in Blood and without a browser: calculation, texts, pages, export, state (`app.blood`) |
 | `wasm/` | The functions which the module exports, and the time zone which it imports |
+| `server/` | The program for Linux, a web server for the files of the app |
 | `web/` | The shell in plain JavaScript: storage, updating the page, saving files, service worker |
-| `tests/` | Tests of the compiled module with Node.js |
+| `tests/` | Tests of the compiled module and of the program for Linux with Node.js |
 | `video/` | The video on the about page, its source and what it needs. The app loads it only when it is played |
 
 The browser sends every event as JSON to the module and gets back the page as HTML and what else to do. A change is stored first and shown

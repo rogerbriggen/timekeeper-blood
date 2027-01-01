@@ -41,6 +41,10 @@ pub fn absence(day: str, kind: Absence, days: i64) -> Entry {
     Entry { id: "a-$day-${kind.id()}-$days", day: d(day), value: .Off { kind, days }, note: "", inactive: false, modified: 1 }
 }
 
+pub fn dismissed(day: str, warning: Warning) -> Entry {
+    Entry { id: "w-$day-${warning.id()}", day: d(day), value: .Dismissed(warning), note: "", inactive: false, modified: 1 }
+}
+
 priv fn one_day(day: str, entries: Vec<Entry>) -> Day {
     let period = summarize(entries, Range { first: d(day), last: d(day) }, Settings.default(), test_now())
     period.days[0].clone()
@@ -260,4 +264,54 @@ test "the balance of a report does not contain later vacation" {
     assert facts[3].strong
     let winter = Range { first: d("2025-12-01"), last: d("2026-01-31") }
     assert absence_facts(summarize(entries, winter, settings, test_now()), entries, settings, t, l).len() == 5
+}
+
+test "a past workday without work or without a break gets a warning" {
+    provide { Zone.Zurich } {
+        // Wednesday; the recording starts on the first of the month.
+        let day = "2026-12-23"
+        let start = hours("2026-12-01", 480)
+        assert one_day(day, [start.clone()]).warning == .Some(.NoEntries)
+        assert one_day(day, [start.clone(), hours(day, 60)]).warning == .None
+        let two: Vec<Entry> = [at(day, "08:00"), at(day, "17:00")]
+        assert one_day(day, two).warning == .Some(.NoBreak)
+        assert one_day(day, [at(day, "08:00"), at(day, "12:00"), at(day, "13:00"), at(day, "17:00")]).warning == .None
+
+        // Vacation and holidays lower the target.
+        assert one_day(day, [start.clone(), absence(day, .Vacation, FULL_DAY)]).warning == .None
+        assert one_day(day, [start.clone(), absence(day, .Vacation, HALF_DAY)]).warning == .Some(.NoEntries)
+        assert one_day(day, [at(day, "08:00"), at(day, "12:00"), absence(day, .Vacation, HALF_DAY)]).warning == .None
+
+        // Neither the weekend, nor today, nor a day before the first entry, nor one in the future.
+        for quiet in ["2026-12-20", "2026-12-24", "2026-11-30", "2026-12-28"] {
+            assert one_day(quiet, [start.clone()]).warning == .None
+        }
+        assert one_day("2026-12-20", [at("2026-12-20", "08:00"), at("2026-12-20", "17:00")]).warning == .None
+    }
+}
+
+test "two timestamps are enough up to a target of five hours" {
+    provide { Zone.Zurich } {
+        let day = d("2026-12-23")
+        let entries: Vec<Entry> = [at("2026-12-23", "08:00"), at("2026-12-23", "13:00")]
+        let settings = Settings.default()
+        for (target, warning) in [(300i64, Option<Warning>.None), (301i64, Option<Warning>.Some(.NoBreak))] {
+            settings.workday = target
+            assert summarize(entries, Range { first: day, last: day }, settings, test_now()).days[0].warning == warning
+        }
+    }
+}
+
+test "only the dismissed warning is hidden, and dismissing it is no work" {
+    provide { Zone.Zurich } {
+        let day = "2026-12-23"
+        let entries: Vec<Entry> = [hours("2026-12-01", 480), dismissed(day, .NoEntries)]
+        assert one_day(day, entries).warning == .Some(.NoEntries)
+        assert one_day(day, entries).open_warning() == .None
+        assert one_day(day, entries).count() == 0
+        entries.push(at(day, "08:00"))
+        entries.push(at(day, "17:00"))
+        assert one_day(day, entries).open_warning() == .Some(.NoBreak)
+        assert first_day([dismissed(day, .NoBreak)]) == .None
+    }
 }

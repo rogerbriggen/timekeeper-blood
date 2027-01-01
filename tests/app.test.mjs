@@ -562,6 +562,146 @@ test('the reports contain vacation and holidays, and the balance at the end', as
     assert.match(csv, /;Holiday;2026-12-25;;;;Weihnachten;[^;]*;false;1\r\n/);
 });
 
+// --- Warnings ---
+
+const stamp = (date, time) => ({
+    id: `${date}-${time}`, kind: 'Timestamp', date, timestamp: `${date}T${time}:00+01:00`, durationMinutes: null, note: null,
+    modifiedAt: `${date}T18:00:00.000+00:00`, isInactive: false,
+});
+
+// Monday is complete, Tuesday has no break, nothing is recorded on Wednesday, and today is Thursday.
+async function withWarnings() {
+    const b = await Browser.open();
+    for (const [date, ...times] of [['2026-12-21', '08:00', '12:00', '13:00', '17:00'], ['2026-12-22', '08:00', '17:00']]) {
+        times.forEach(time => b.entries.set(`${date}-${time}`, stamp(date, time)));
+    }
+    b.send({ type: 'data', ...b.data });
+    return b;
+}
+
+const warnings = b => [...b.html.matchAll(/data-action='warning-dismiss' data-arg='([^']*)'.*?<span>([^<]*)</g)].map(m => `${m[1]} ${m[2]}`);
+
+test('a workday without entries or with only two timestamps shows a warning, which a click dismisses', async () => {
+    const b = await withWarnings();
+    const both = ['2026-12-22 Nur 2 Stempelungen', '2026-12-23 Nichts eingetragen'];
+    assert.deepEqual(warnings(b), []);
+    b.open('#/month/2026-12-01');
+    assert.deepEqual(warnings(b), both);
+    b.open('#/week/2026-12-24');
+    assert.deepEqual(warnings(b), both);
+
+    b.click('warning-dismiss', 1);
+    assert.deepEqual(warnings(b), both.slice(0, 1));
+    assert.match(b.html, /class='toast'.*Warnung ausgeblendet/);
+    b.click('toast-undo');
+    assert.deepEqual(warnings(b), both);
+
+    b.open('#/day/2026-12-23');
+    b.click('warning-dismiss');
+    assert.deepEqual(warnings(b), []);
+    assert.match(b.html, /Keine Einträge/);
+    const again = await Browser.open({ from: b, hash: '#/day/2026-12-23' });
+    assert.deepEqual(warnings(again), []);
+    again.click('warning-restore');
+    assert.deepEqual(warnings(again), both.slice(1));
+});
+
+test('the PDF contains the warnings which are not dismissed', async () => {
+    const b = await withWarnings();
+    const pdf = () => {
+        b.open('#/month/2026-12-01');
+        b.click('month-pdf');
+        return pdfPages(b.file.content).join('');
+    };
+    const before = pdf();
+    assert.ok(before.includes('(! Nur 2 Stempelungen)') && before.includes('(! Nichts eingetragen)'));
+    b.click('warning-dismiss', 0);
+    const after = pdf();
+    assert.ok(!after.includes('Stempelungen') && after.includes('(! Nichts eingetragen)'));
+});
+
+test('a dismissed warning is in the backup but not in the Excel file', async () => {
+    const a = await withWarnings();
+    a.open('#/week/2026-12-24');
+    a.click('warning-dismiss', 1);
+    a.click('warning-dismiss', 0);
+    const text = exportAs(a, 'json').toString('utf8');
+    assert.deepEqual(JSON.parse(text).entries.map(e => e.kind).filter(kind => kind !== 'Timestamp'), ['NoBreakDismissed', 'NoEntriesDismissed']);
+    const b = await Browser.open({ hash: '#/export' });
+    b.send({ type: 'import', text });
+    b.click('import');
+    b.open('#/week/2026-12-24');
+    assert.deepEqual(warnings(b), []);
+    assert.equal(unzip(exportAs(a, 'xlsx'))['xl/worksheets/sheet2.xml'].match(/<row /g).length, 7);
+});
+
+// --- One page for each month ---
+
+// Entries for every workday of a year, whose notes have this length.
+function yearOf(year, noteLength) {
+    const entries = [];
+    for (let at = Date.UTC(year, 0, 1); new Date(at).getUTCFullYear() === year; at += 86_400_000) {
+        const date = new Date(at).toISOString().slice(0, 10);
+        if (new Date(at).getUTCDay() % 6 !== 0) {
+            ['08:00', '12:00', '13:00', '17:30'].forEach((time, i) =>
+                entries.push({ ...stamp(date, time), note: i === 0 ? 'Projekt '.repeat(99).slice(0, noteLength) : null }));
+        }
+    }
+    return entries;
+}
+
+function pagesOf(b, from, to) {
+    b.open('#/export');
+    b.change('format', 'pdf');
+    b.change('from', from);
+    b.change('to', to);
+    b.submit({});
+    return pdfPages(b.file.content);
+}
+
+const MONTHS = ['Januar', 'Februar', 'M\xe4rz', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+
+test('the PDF of a year has one page for each month, also with notes', async () => {
+    for (const noteLength of [0, 20, 60, 110]) {
+        const b = await Browser.open({ hash: '#/settings' });
+        b.change('vacation-2026', '25');
+        b.now = Date.parse('2027-01-05T08:00:00+01:00');
+        b.send({ type: 'data', entries: yearOf(2026, noteLength), settings: b.settings, links: [] });
+        const pages = pagesOf(b, '2026-01-01', '2026-12-31');
+        assert.equal(pages.length, 12, `notes of ${noteLength} characters`);
+        pages.forEach((page, i) => {
+            assert.ok(page.includes(`(Arbeitszeit ${MONTHS[i]} 2026)`), MONTHS[i]);
+            assert.equal(page.match(/\(Monatstotal\)/g).length, 1);
+            assert.ok(page.includes(`(Seite ${i + 1} von 12)`));
+        });
+        assert.ok(pages[11].includes('(Total 01.01.2026 \x96 31.12.2026)') && pages[11].includes('(Feriensaldo 2026)'));
+    }
+});
+
+test('the PDF of everything begins a page with each month, and a short period stays together', async () => {
+    const b = await Browser.open();
+    const entries = [stamp('2026-10-20', '08:00'), stamp('2026-10-20', '12:00'), stamp('2026-12-23', '08:00')];
+    b.send({ type: 'data', entries, settings: null, links: [] });
+    b.open('#/export');
+    b.change('format', 'pdf');
+    b.click('preset', 4);
+    b.submit({});
+    assert.equal(pdfPages(b.file.content).length, 3);
+    assert.equal(pagesOf(b, '2026-11-30', '2026-12-06').length, 1);
+    assert.equal(pagesOf(b, '2026-11-30', '2027-01-02').length, 3);
+});
+
+test('no note is lost if a month is too long for one page', async () => {
+    const b = await Browser.open();
+    const entries = yearOf(2026, 480).filter(e => e.date < '2026-02-01');
+    entries.filter(e => e.note).forEach((e, i) => e.note += ` Ende${i}.`);
+    b.send({ type: 'data', entries, settings: null, links: [] });
+    const text = pagesOf(b, '2026-01-01', '2026-01-31').join('');
+    for (let i = 0; i < 22; i++) {
+        assert.ok(text.includes(`Ende${i}.`), `${i}`);
+    }
+});
+
 // --- The JSON file as a backup ---
 
 test('JSON takes everything with it: all entries and the settings', async () => {

@@ -176,6 +176,7 @@ pub struct Texts {
     pub today: str
     pub total: str
     pub undo: str
+    pub undo_kept: str
     pub update_available: str
     pub vacation: str
     pub vacation_allowance: str
@@ -425,6 +426,7 @@ priv fn english() -> Texts {
         today: "Today"
         total: "Total"
         undo: "Undo"
+        undo_kept: "Changed in the meantime and therefore not removed: {0}"
         update_available: "Update available"
         vacation: "Vacation"
         vacation_allowance: "Vacation allowance {0}"
@@ -644,6 +646,7 @@ priv fn german() -> Texts {
         today: "Heute"
         total: "Total"
         undo: "Rückgängig"
+        undo_kept: "Inzwischen geändert und darum nicht entfernt: {0}"
         update_available: "Update verfügbar"
         vacation: "Ferien"
         vacation_allowance: "Ferienanspruch {0}"

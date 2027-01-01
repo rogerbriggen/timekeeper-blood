@@ -73,6 +73,9 @@ What the app has to do, beyond what the other sections describe. Changes must ke
 - The app can be open in several windows. A change is only stored if nobody has changed in another one what it is based on: the version of the
   entry, or the settings. Otherwise nothing of it is stored, and the app shows the current data and a message.
 - This also holds for an import, which is based on what was there when the file was chosen.
+- The dialog only deletes the version which it shows. If there is another one by now, it shows that one first.
+- Undo after adding entries also removes what the same window has changed in them since. It leaves those which another window has changed and
+  says how many.
 
 ### PDF
 

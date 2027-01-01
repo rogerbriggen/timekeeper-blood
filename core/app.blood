@@ -64,11 +64,10 @@ pub struct Dialog {
 }
 
 pub enum Undo {
-    Delete(str)
+    /// What was added, in the version which this window has stored last.
+    Remove(Vec<Entry>)
     Restore(Entry)
     Deactivate(str)
-    /// The absences which were entered together.
-    Remove(Vec<Entry>)
 }
 
 pub struct Toast { pub id: i64, pub text: str, pub undo: Option<Undo> }
@@ -436,7 +435,7 @@ priv fn State.store_added(mut s: State, move change: Change, entry: Entry) {
         fill(if entry.inactive { t.stamped_inactive_on_day } else { t.stamped_on_day }, [l.short_date(entry.day), time])
     }
     let go = if today { "#/" } else { "#/day/${iso(entry.day)}" }
-    s.store(Pending { change, text, undo: .Some(.Delete(entry.id.clone())), go, replace: true })
+    s.store(Pending { change, text, undo: .Some(.Remove([entry.clone()])), go, replace: true })
 }
 
 // --- Changes ---
@@ -552,6 +551,20 @@ priv fn State.finish_pending(mut s: State, ok: bool, changed: bool) needs { Zone
         match done.change {
             .Link { entry, times: _ } => s.add = .Confirm(entry.clone())
             .Import(_) => s.imported = .Failed(if changed { .ImportChanged } else { .Save })
+            .Delete { id, expected: _ } if changed => match s.find(id) {
+                .Some(current) => s.show_changed(current)
+                .None => s.dialog = .None
+            }
+            .RemoveAll(entries) if changed => {
+                // The entries are up to date now, so this leaves out the changed ones. Without any of them it would
+                // only fail again.
+                let same = true
+                for e in entries {
+                    let is_same = s.find(e.id) is .Some(current) && current.modified == e.modified
+                    same = same && is_same
+                }
+                if same { s.fail(.Changed) } else { s.remove_unchanged(entries) }
+            }
             .Settings(_) => {
                 if changed { s.workday = format_duration(s.settings.workday) }
                 s.fail(if changed { .SettingsChanged } else { .Save })
@@ -562,7 +575,10 @@ priv fn State.finish_pending(mut s: State, ok: bool, changed: bool) needs { Zone
     }
 
     match move done.change {
-        .Put { entry, expected: _ } => s.put(entry)
+        .Put { entry, expected } => {
+            s.update_undo(entry, expected)
+            s.put(entry)
+        }
         .Delete { id, expected: _ } => s.remove(id)
         .Settings(settings) => {
             s.settings = settings
@@ -585,6 +601,17 @@ priv fn State.finish_pending(mut s: State, ok: bool, changed: bool) needs { Zone
     s.problem = .None
     if !done.text.is_empty() { s.show_toast(done.text, move done.undo) }
     if !done.go.is_empty() { s.go(done.go, done.replace) }
+}
+
+/// Undo also removes what this window has changed since, but not if the change is based on that of another one.
+priv fn State.update_undo(mut s: State, entry: Entry, replaced: i64) {
+    let .Some(toast) = std.mem.replace(mut s.toast, .None) else { return }
+    if toast.undo is .Some(.Remove(entries)) {
+        let updated: Vec<Entry> = []
+        for e in entries { updated.push(if e.id == entry.id && e.modified == replaced { entry.clone() } else { e.clone() }) }
+        toast.undo = .Some(.Remove(updated))
+    }
+    s.toast = .Some(toast)
 }
 
 priv fn State.put(mut s: State, move entry: Entry) {
@@ -655,7 +682,7 @@ priv fn State.stamp(mut s: State) needs { Zone } {
     let t = s.texts()
     let other = s.shown_day() != entry.day
     let text = fill(if other { t.stamped_today } else { t.stamped }, [s.locale().time(entry.minute())])
-    let undo = Undo.Delete(entry.id.clone())
+    let undo = Undo.Remove([entry.clone()])
     s.store(Pending {
         change: .Put { entry, expected: 0 }, text, undo: .Some(undo), go: if other { "#/" } else { "" }, replace: false,
     })
@@ -684,7 +711,7 @@ priv fn State.dismiss_warning(mut s: State, text: str) {
     let .Some(day) = s.day_of_warning(text) else { return }
     let .Some(warning) = day.open_warning() else { return }
     let entry = s.new_entry(day.day, .Dismissed(warning), "", false)
-    let undo = Undo.Delete(entry.id.clone())
+    let undo = Undo.Remove([entry.clone()])
     s.store(Pending { change: .Put { entry, expected: 0 }, text: s.texts().warning_dismissed, undo: .Some(undo), go: "", replace: false })
 }
 
@@ -704,14 +731,8 @@ priv fn State.undo(mut s: State, id: str) {
         return
     }
     match move toast.undo {
-        .Some(.Delete(entry)) => s.delete(entry, "", .None)
         .Some(.Deactivate(entry)) => s.set_inactive(entry, true)
-        .Some(.Remove(entries)) => {
-            // In their current version, and without those which were deleted since.
-            let current: Vec<Entry> = []
-            for e in entries { if s.find(e.id) is .Some(found) { current.push(found) } }
-            if !current.is_empty() { s.store(Pending { change: .RemoveAll(current), text: "", undo: .None, go: "", replace: false }) }
-        }
+        .Some(.Remove(entries)) => s.remove_unchanged(entries)
         .Some(.Restore(entry)) => {
             entry.modified = std.num.max(s.moment.ms, entry.modified + 1)
             s.store(Pending { change: .Put { entry, expected: 0 }, text: "", undo: .None, go: "", replace: false })
@@ -720,10 +741,22 @@ priv fn State.undo(mut s: State, id: str) {
     }
 }
 
-priv fn State.delete(mut s: State, id: str, text: str, move undo: Option<Undo>) {
-    let .Some(old) = s.find(id) else { return }
-    let change = Change.Delete { id: id.clone(), expected: old.modified }
-    s.store(Pending { change, text: text.clone(), undo, go: "", replace: false })
+/// Removes the entries which are still in this version and tells how many others stay. There is no undo for it, so
+/// it must not take along what somebody has entered in another window. What was deleted since needs nothing.
+priv fn State.remove_unchanged(mut s: State, entries: Vec<Entry>) {
+    let unchanged: Vec<Entry> = []
+    let kept: u64 = 0
+    for e in entries {
+        if s.find(e.id) is .Some(current) {
+            if current.modified == e.modified { unchanged.push(current) } else { kept += 1 }
+        }
+    }
+    let text = if kept > 0 { fill(s.texts().undo_kept, ["$kept"]) } else { "" }
+    if !unchanged.is_empty() {
+        s.store(Pending { change: .RemoveAll(unchanged), text, undo: .None, go: "", replace: false })
+    } else if kept > 0 {
+        s.show_toast(text, .None)
+    }
 }
 
 priv fn State.confirm_link(mut s: State) {
@@ -752,10 +785,23 @@ priv fn State.open_dialog(mut s: State, kind: DialogKind, move shown: Option<Ent
 priv fn State.delete_shown(mut s: State) {
     let shown: Option<Entry> = if s.dialog is .Some(d) { d.shown.clone() } else { .None }
     let .Some(entry) = shown else { return }
-    match s.find(entry.id) {
-        .Some(current) => s.delete(current.id, s.texts().entry_deleted, .Some(.Restore(current.clone())))
-        .None => s.dialog = .None
+    let .Some(current) = s.find(entry.id) else {
+        s.dialog = .None
+        return
     }
+    if current.modified != entry.modified {
+        s.show_changed(current)
+        return
+    }
+    let change = Change.Delete { id: entry.id.clone(), expected: entry.modified }
+    s.store(Pending { change, text: s.texts().entry_deleted, undo: .Some(.Restore(entry)), go: "", replace: false })
+}
+
+/// Opens the dialog again with the version of another window, so that the user sees what would be deleted.
+priv fn State.show_changed(mut s: State, entry: Entry) {
+    s.dialog = .None
+    if dialog_kind(entry) is .Some(kind) { s.open_dialog(kind, .Some(entry.clone())) }
+    s.fail(.Changed)
 }
 
 priv fn State.save_dialog(mut s: State, at: std.json.Cursor) needs { Zone } {

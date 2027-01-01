@@ -152,9 +152,9 @@ The 3 days are the same as for the GitHub Actions: a release which is broken or 
 older version because of them.
 
 `./update-blood.sh` does the same for Blood on your computer, in Linux or WSL. `./update-blood.sh 0` does not wait and takes the latest
-release. Blood changes its language before 1.0, so a pull request can
-fail in the CI and need changes to the code. The workflow needs *Settings > Actions > General > Allow GitHub Actions to create and approve pull
-requests* once.
+release. Blood changes its language before 1.0, so a pull request can fail in the CI and need changes to the code. Its description shows the
+result of the CI, which GitHub does not list among its checks. The workflow needs *Settings > Actions > General > Allow GitHub Actions to
+create and approve pull requests* once.
 
 The about page shows the version from `core/package.blood`, the build date and the Git commit.
 

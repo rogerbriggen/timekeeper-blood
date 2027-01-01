@@ -131,6 +131,7 @@ pub struct Texts {
     pub pdf_created: str
     pub pdf_inactive_omitted: str
     pub pdf_page: str
+    pub pdf_period_total: str
     pub pdf_times: str
     pub pdf_title: str
     pub pdf_title_range: str
@@ -190,6 +191,13 @@ pub struct Texts {
     pub view_month: str
     pub view_title: str
     pub view_week: str
+    pub warning_dismiss: str
+    pub warning_dismissed: str
+    pub warning_hidden: str
+    pub warning_hint: str
+    pub warning_no_break: str
+    pub warning_no_entries: str
+    pub warning_restore: str
     pub week_number: str
     pub week_title: str
     pub week_total: str
@@ -370,6 +378,7 @@ priv fn english() -> Texts {
         pdf_created: "Created on {0}"
         pdf_inactive_omitted: "Inactive timestamps not included: {0}"
         pdf_page: "Page {0} of {1}"
+        pdf_period_total: "Total {0} – {1}"
         pdf_times: "Times"
         pdf_title: "Working time {0}"
         pdf_title_range: "Working time {0} – {1}"
@@ -429,6 +438,13 @@ priv fn english() -> Texts {
         view_month: "Month"
         view_title: "View"
         view_week: "Week"
+        warning_dismiss: "dismiss warning"
+        warning_dismissed: "Warning dismissed."
+        warning_hidden: "Dismissed: {0}"
+        warning_hint: "Click the warning to dismiss it if the day is correct."
+        warning_no_break: "Only 2 timestamps"
+        warning_no_entries: "Nothing recorded"
+        warning_restore: "Show again"
         week_number: "Week {0}"
         week_title: "Week {0}: {1} – {2}"
         week_total: "Week total"
@@ -579,6 +595,7 @@ priv fn german() -> Texts {
         pdf_created: "Erstellt am {0}"
         pdf_inactive_omitted: "Nicht enthaltene inaktive Zeitstempel: {0}"
         pdf_page: "Seite {0} von {1}"
+        pdf_period_total: "Total {0} – {1}"
         pdf_times: "Zeiten"
         pdf_title: "Arbeitszeit {0}"
         pdf_title_range: "Arbeitszeit {0} – {1}"
@@ -638,6 +655,13 @@ priv fn german() -> Texts {
         view_month: "Monat"
         view_title: "Ansicht"
         view_week: "Woche"
+        warning_dismiss: "Warnung ausblenden"
+        warning_dismissed: "Warnung ausgeblendet."
+        warning_hidden: "Ausgeblendet: {0}"
+        warning_hint: "Klicke auf die Warnung, um sie auszublenden, wenn der Tag so stimmt."
+        warning_no_break: "Nur 2 Stempelungen"
+        warning_no_entries: "Nichts eingetragen"
+        warning_restore: "Wieder anzeigen"
         week_number: "KW {0}"
         week_title: "KW {0}: {1} – {2}"
         week_total: "Wochentotal"

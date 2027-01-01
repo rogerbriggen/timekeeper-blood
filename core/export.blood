@@ -39,6 +39,7 @@ pub fn export_csv(entries: Vec<Entry>) -> Vec<u8> {
                 out.push(";${kind.id()};${iso(e.day)};;;;")
                 days = format_days(count)
             }
+            .Dismissed(warning) => out.push(";${warning.id()};${iso(e.day)};;;;")
         }
         push_csv_field(mut out, neutralize_formula(e.note))
         out.push(";${instant_text(e.modified)}Z;${e.inactive};$days\r\n")
@@ -83,7 +84,16 @@ pub fn Absence.id(a: Absence) -> str {
     }
 }
 
-/// The same layout as in the JSON export of the original Timekeeper, which has no absences.
+/// The kind of the entry which dismisses this warning, in JSON and CSV. It must never change. Each warning has its
+/// own one, so that an older version leaves out a new one like every kind which it does not know.
+pub fn Warning.id(w: Warning) -> str {
+    match w {
+        .NoEntries => "NoEntriesDismissed"
+        .NoBreak => "NoBreakDismissed"
+    }
+}
+
+/// The same layout as in the JSON export of the original Timekeeper, which has only timestamps and hours.
 priv fn push_entry(mut out: str, e: Entry, gap: str, colon: str) {
     out.push("${gap}\"id\"$colon${json_text(e.id)}")
     match e.value {
@@ -99,6 +109,10 @@ priv fn push_entry(mut out: str, e: Entry, gap: str, colon: str) {
         .Off { kind, days } => {
             out.push(",$gap\"kind\"$colon\"${kind.id()}\",$gap\"date\"$colon\"${iso(e.day)}\"")
             out.push(",$gap\"timestamp\"${colon}null,$gap\"durationMinutes\"${colon}null,$gap\"days\"$colon${format_days(days)}")
+        }
+        .Dismissed(warning) => {
+            out.push(",$gap\"kind\"$colon\"${warning.id()}\",$gap\"date\"$colon\"${iso(e.day)}\"")
+            out.push(",$gap\"timestamp\"${colon}null,$gap\"durationMinutes\"${colon}null")
         }
     }
     let note = if e.note.is_empty() { "null" } else { json_text(e.note) }
@@ -154,6 +168,8 @@ priv fn read_fields(at: std.json.Cursor) -> Option<Entry> fails { std.json.Bad }
         "Duration" => Value.Amount(at.i64_or("durationMinutes", 0)?)
         "Vacation" => Value.Off { kind: .Vacation, days: read_days(at)? }
         "Holiday" => Value.Off { kind: .Holiday, days: read_days(at)? }
+        "NoEntriesDismissed" => Value.Dismissed(.NoEntries)
+        "NoBreakDismissed" => Value.Dismissed(.NoBreak)
         _ => return .None
     }
     .Some(Entry {
@@ -168,7 +184,10 @@ priv fn read_fields(at: std.json.Cursor) -> Option<Entry> fails { std.json.Bad }
 
 /// Whether this version knows entries of this kind.
 pub fn is_known_kind(kind: str) -> bool {
-    kind == "Timestamp" || kind == "Duration" || kind == Absence.Vacation.id() || kind == Absence.Holiday.id()
+    for known in ["Timestamp", "Duration", Absence.Vacation.id(), Absence.Holiday.id(), Warning.NoEntries.id(), Warning.NoBreak.id()] {
+        if kind == known { return true }
+    }
+    false
 }
 
 /// In hundredths; -1 if it is damaged.

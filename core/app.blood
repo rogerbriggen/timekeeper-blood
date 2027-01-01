@@ -603,7 +603,9 @@ priv fn State.act(mut s: State, name: str, arg: str, at: std.json.Cursor) needs 
         "add-timestamp" => s.open_dialog(.Stamp, .None)
         "add-hours" => s.open_dialog(.Hours, .None)
         "add-absence" => s.open_dialog(.Absence, .None)
-        "edit" => if s.find(arg) is .Some(e) { s.open_dialog(dialog_kind(e), .Some(e)) }
+        "edit" => if s.find(arg) is .Some(e) && dialog_kind(e) is .Some(kind) { s.open_dialog(kind, .Some(e)) }
+        "warning-dismiss" => s.dismiss_warning(arg)
+        "warning-restore" => s.restore_warning(arg)
         "dialog-close" => if s.dialog is .Some(d) && "${d.key}" == arg { s.dialog = .None }
         "dialog-save" => s.save_dialog(at)
         "dialog-delete" => s.delete_shown()
@@ -658,6 +660,30 @@ priv fn State.set_inactive(mut s: State, id: str, inactive: bool) {
     s.store(Pending { change, text, undo, go: "", replace: false })
 }
 
+/// The day which a button about a warning names in the form `yyyy-MM-dd`.
+priv fn State.day_of_warning(s: State, text: str) -> Option<Day> {
+    let .Some(day) = parse_day(text) else { return .None }
+    .Some(summarize(s.entries, Range { first: day, last: day }, s.settings, s.now).days[0].clone())
+}
+
+/// Hides the warning of the day, but not another one which the day can get later.
+priv fn State.dismiss_warning(mut s: State, text: str) {
+    let .Some(day) = s.day_of_warning(text) else { return }
+    let .Some(warning) = day.open_warning() else { return }
+    let entry = s.new_entry(day.day, .Dismissed(warning), "", false)
+    let undo = Undo.Delete(entry.id.clone())
+    s.store(Pending { change: .Put { entry, expected: 0 }, text: s.texts().warning_dismissed, undo: .Some(undo), go: "", replace: false })
+}
+
+priv fn State.restore_warning(mut s: State, text: str) {
+    let .Some(day) = s.day_of_warning(text) else { return }
+    let .Some(warning) = day.warning else { return }
+    // After an import the same warning can be dismissed more than once.
+    let entries: Vec<Entry> = []
+    for e in day.dismissed { if e.value == .Dismissed(warning) { entries.push(e.clone()) } }
+    if !entries.is_empty() { s.store(Pending { change: .RemoveAll(entries), text: "", undo: .None, go: "", replace: false }) }
+}
+
 priv fn State.undo(mut s: State, id: str) {
     let .Some(toast) = std.mem.replace(mut s.toast, .None) else { return }
     if "${toast.id}" != id {
@@ -695,11 +721,13 @@ priv fn State.confirm_link(mut s: State) {
 
 // --- The dialog ---
 
-priv fn dialog_kind(e: Entry) -> DialogKind {
+/// `.None` if the entry has no dialog.
+priv fn dialog_kind(e: Entry) -> Option<DialogKind> {
     match e.value {
-        .At(_) => .Stamp
-        .Amount(_) => .Hours
-        .Off { .. } => .Absence
+        .At(_) => .Some(.Stamp)
+        .Amount(_) => .Some(.Hours)
+        .Off { .. } => .Some(.Absence)
+        .Dismissed(_) => .None
     }
 }
 

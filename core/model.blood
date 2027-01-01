@@ -18,6 +18,15 @@ pub fn Stamp.day(s: Stamp) -> i64 { (s.local - s.minute()) / DAY_MINUTES }
 @derive(Copy, Eq, Show)
 pub enum Absence { Vacation, Holiday }
 
+/// What can be wrong with a workday.
+@derive(Copy, Eq, Show)
+pub enum Warning {
+    /// Nothing is recorded.
+    NoEntries
+    /// There are only two timestamps although the target needs a break.
+    NoBreak
+}
+
 @derive(Copy, Eq, Show)
 pub enum Value {
     /// The timestamps of a day are paired in/out alternately.
@@ -26,6 +35,8 @@ pub enum Value {
     Amount(i64)
     /// A day or a part of it, in hundredths, which lowers the target.
     Off { kind: Absence, days: i64 }
+    /// The user has dismissed this warning for the day.
+    Dismissed(Warning)
 }
 
 @derive(Eq, Show)
@@ -45,6 +56,9 @@ pub struct Entry {
 pub fn Entry.is_stamp(e: Entry) -> bool { e.value is .At(_) }
 
 pub fn Entry.is_absence(e: Entry) -> bool { e.value is .Off { .. } }
+
+/// Timestamps and hours, in contrast to what only says something about the day.
+pub fn Entry.is_work(e: Entry) -> bool { e.value is .At(_) || e.value is .Amount(_) }
 
 /// 0 for everything but a timestamp.
 pub fn Entry.utc(e: Entry) -> i64 {
@@ -75,6 +89,7 @@ priv fn Entry.rank(e: Entry) -> u8 {
         .At(_) => 0
         .Amount(_) => 1
         .Off { .. } => 2
+        .Dismissed(_) => 3
     }
 }
 
@@ -97,6 +112,7 @@ pub fn is_valid(e: Entry) -> bool {
         .At(stamp) => stamp.day() == e.day && stamp.offset > -DAY_MINUTES && stamp.offset < DAY_MINUTES
         .Amount(minutes) => !e.inactive && is_valid_amount(minutes)
         .Off { kind: _, days } => !e.inactive && days > 0 && days <= FULL_DAY
+        .Dismissed(_) => !e.inactive
     }
 }
 

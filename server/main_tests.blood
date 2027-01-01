@@ -1,0 +1,7 @@
+namespace timekeeper_server
+
+test "a port is a number from 1 to 65535" {
+    assert parse_port("8080") == .Some(8080)
+    assert parse_port("65535") == .Some(65535)
+    for bad in ["", "0", "65536", "-1", "80x", "99999999999999999999"] { assert parse_port(bad) == .None }
+}

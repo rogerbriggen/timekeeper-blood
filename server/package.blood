@@ -1,0 +1,8 @@
+/// The app as a program for Linux: a web server on this computer for the files next to it.
+Package {
+    name: "timekeeper_server"
+    version: "0.5.0"
+    entry: "timekeeper_server.main"
+    deps: [Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+}

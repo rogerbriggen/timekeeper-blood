@@ -1,4 +1,4 @@
-/// The days of a period as an A4 report. Coordinates are in points from the bottom left corner.
+/// The days of a period as an A4 report with one page for each month. Coordinates are in points from the bottom left corner.
 namespace timekeeper
 
 priv const PAGE_WIDTH: f64 = 595.28
@@ -6,21 +6,52 @@ priv const PAGE_HEIGHT: f64 = 841.89
 priv const MARGIN: f64 = 40.0
 priv const CONTENT_WIDTH: f64 = 515.28
 
-priv const SIZE: f64 = 9.0
-priv const LEADING: f64 = 11.0
+/// How tightly the table is set.
+@derive(Copy)
+priv struct Density {
+    size: f64
+    leading: f64
+    /// Above and below the lines of a row.
+    padding: f64
+}
+
+/// The first one is the normal one. The others make room on the page for a month with many notes, down to the
+/// smallest size which can still be read on paper.
+priv const DENSITIES: [Density; 6] = [
+    Density { size: 9.0, leading: 11.0, padding: 3.5 }
+    Density { size: 9.0, leading: 10.5, padding: 2.0 }
+    Density { size: 8.5, leading: 10.0, padding: 1.5 }
+    Density { size: 8.0, leading: 9.4, padding: 1.0 }
+    Density { size: 7.0, leading: 8.2, padding: 0.8 }
+    Density { size: 6.0, leading: 7.0, padding: 0.6 }
+]
+
+/// A longer period gets one page for each month. Up to this many days stay together, for example a week which
+/// belongs to two months.
+priv const DAYS_ON_PAGE: u64 = 31
+
 priv const CELL_PADDING: f64 = 4.0
-priv const ROW_PADDING: f64 = 3.5
 priv const TITLE_SIZE: f64 = 16.0
 priv const FOOTER_SIZE: f64 = 8.0
 priv const FOOTER_BASELINE: f64 = 28.0
 priv const BODY_BOTTOM: f64 = 46.0
 
-/// Of the lines about vacation and holidays.
-priv const FACT_LEADING: f64 = 13.0
+/// The lines about vacation and holidays are this much further apart than those in the table.
+priv const FACT_GAP: f64 = 2.0
 priv const FACT_WIDTH: f64 = 240.0
+priv const BLOCK_GAP: f64 = 8.0
+priv const OMITTED_LEADING: f64 = 11.0
 
-priv const BLACK: f64 = 0.0
-priv const QUIET: f64 = 0.55
+@derive(Copy)
+priv enum Ink { Black, Quiet, Warning }
+
+priv fn Ink.operator(i: Ink) -> str {
+    match i {
+        .Black => "0 g"
+        .Quiet => "0.55 g"
+        .Warning => "0.7 0.3 0 rg"
+    }
+}
 
 priv const DATE_COLUMN: u64 = 0
 priv const TIMES_COLUMN: u64 = 1
@@ -32,23 +63,47 @@ priv const COLUMNS: u64 = 6
 
 priv struct Row {
     cells: Vec<Vec<Vec<u8>>>
+    /// Stands before the notes.
+    warning: Vec<Vec<u8>>
     font: Font
-    gray: f64
+    ink: Ink
     starts_week: bool
     weekday: Vec<u8>
     total: bool
 }
 
 /// A row whose words are distributed to lines.
-priv struct Block { row: Row, lines: Vec<Vec<Vec<u8>>>, count: u64 }
+priv struct Block {
+    row: Row
+    lines: Vec<Vec<Vec<u8>>>
+    count: u64
+    /// How many of the first lines of the notes are the warning.
+    warnings: u64
+    height: f64
+}
 
-priv fn Block.height(b: Block) -> f64 { b.count.to_f64() * LEADING + 2.0 * ROW_PADDING }
+/// The rows which belong on one page.
+priv struct Section { title: str, rows: Vec<Row> }
 
-priv struct Report {
-    pages: Vec<Vec<u8>>
+/// What follows after the last section.
+priv struct Closing {
+    /// The total of the whole period, if the sections have their own ones.
+    totals: Vec<Row>
+    facts: Vec<Fact>
+    omitted: Vec<Vec<u8>>
+}
+
+/// The columns in one density. They are the same on every page which uses it.
+priv struct Layout {
+    density: Density
     widths: Vec<f64>
     weekday_width: f64
     header: Vec<Vec<Vec<u8>>>
+}
+
+priv struct Report {
+    pages: Vec<Vec<u8>>
+    layout: Layout
     y: f64
     page_has_rows: bool
 }
@@ -59,57 +114,134 @@ pub struct ReportInfo {
     pub created: Stamp
 }
 
-/// `facts` follow after the table.
+/// `facts` follow after the last table.
 pub fn export_pdf(period: Period, facts: Vec<Fact>, info: ReportInfo, t: Texts, l: Locale) -> Vec<u8> {
-    let rows: Vec<Row> = []
-    for d in period.days { rows.push(day_row(d, t, l)) }
-    rows.push(total_row(period, t))
+    let parts = parts_of(period)
+    let several = parts.len() > 1
+    let sections: Vec<Section> = []
+    for part in parts {
+        let rows: Vec<Row> = []
+        for d in part.days { rows.push(day_row(d, t, l)) }
+        rows.push(total_row(part, if several { t.month_total } else { t.total }))
+        sections.push(Section { title: if several { fill(t.pdf_title, [l.month(part.range.first)]) } else { info.title.clone() }, rows })
+    }
 
-    let report = Report { pages: [], widths: [], weekday_width: 0.0, header: [], y: 0.0, page_has_rows: false }
-    report.measure(period, rows, t, l)
-
-    let blocks: Vec<Block> = []
-    for row in move rows { blocks.push(report.lay_out(row)) }
-
-    let omitted: Vec<Vec<u8>> = []
+    let closing = Closing { totals: [], facts: facts.clone(), omitted: [] }
+    if several {
+        let label = fill(t.pdf_period_total, [l.short_date(period.range.first), l.short_date(period.range.last)])
+        closing.totals.push(total_row(period, label))
+    }
     let inactive = period.inactive_count()
     if inactive > 0 {
-        omitted = wrap(words(fill(t.pdf_inactive_omitted, ["$inactive"])), .Regular, FOOTER_SIZE, CONTENT_WIDTH)
-    }
-    let last = blocks.len() - 1
-    let after_table = blocks[last].height()
-    if !facts.is_empty() { after_table += facts.len().to_f64() * FACT_LEADING + 8.0 }
-    if !omitted.is_empty() { after_table += omitted.len().to_f64() * LEADING + 4.0 }
-
-    report.new_page()
-    report.draw_title(info.title)
-    report.draw_header()
-    let body = PAGE_HEIGHT - MARGIN - report.header_height() - BODY_BOTTOM
-    for i in 0..last {
-        // The last day moves to the next page together with the total, if both fit there.
-        let height = blocks[i].height()
-        let needed = if i + 1 == last { height + after_table } else { height }
-        report.draw_row(blocks[i], if needed <= body { needed } else { height }, body)
-    }
-    report.draw_row(blocks[last], std.f64.min(after_table, body), body)
-
-    if !facts.is_empty() { report.y -= 8.0 }
-    for f in facts {
-        if report.y - FACT_LEADING < BODY_BOTTOM { report.new_page() }
-        report.y -= FACT_LEADING
-        let font = if f.strong { Font.Bold } else { Font.Regular }
-        report.cell(font, MARGIN, FACT_WIDTH, report.y + 3.0, encode_text(f.label), false, BLACK)
-        report.cell(font, MARGIN, FACT_WIDTH, report.y + 3.0, encode_text(days_text(f.days, t, l)), true, BLACK)
+        closing.omitted = wrap(words(fill(t.pdf_inactive_omitted, ["$inactive"])), .Regular, FOOTER_SIZE, CONTENT_WIDTH)
     }
 
-    report.y -= 4.0
-    for line in omitted {
-        if report.y - LEADING < BODY_BOTTOM { report.new_page() }
-        report.y -= LEADING
-        report.text(.Regular, FOOTER_SIZE, MARGIN, report.y + 3.0, line, QUIET)
+    let layouts: Vec<Layout> = [layout_of(DENSITIES[0], sections, closing, t, l)]
+    let report = Report { pages: [], layout: layouts[0].clone(), y: 0.0, page_has_rows: false }
+    for i in 0..sections.len() {
+        let is_last = i + 1 == sections.len()
+        let level = fitting(mut layouts, sections, i, closing, is_last, t, l)
+        // The closing goes to the next page if only the month fits on this one.
+        let is_tied = is_last && level is .None
+        if is_tied && several {
+            level = fitting(mut layouts, sections, i, closing, false, t, l)
+            is_tied = level is .None
+        }
+        // What is too much for one page in every density continues on the next one and is at least easy to read.
+        report.layout = layouts[level ?? 0].clone()
+        report.draw_section(sections[i], if is_tied { report.layout.closing_height(closing) } else { 0.0 })
     }
+    report.draw_closing(closing, t, l)
     report.draw_footers(info, t, l)
     write_document(report.pages, info, l.tag)
+}
+
+/// The days which share a page: those of a calendar month, or all of a short period.
+priv fn parts_of(period: Period) -> Vec<Period> {
+    if period.days.len() <= DAYS_ON_PAGE { return [period.clone()] }
+    let parts: Vec<Period> = []
+    let at: u64 = 0
+    while at < period.days.len() {
+        let first = period.days[at].day
+        let last = std.num.min(month_of(first).last, period.range.last)
+        let days: Vec<Day> = []
+        while at < period.days.len() && period.days[at].day <= last {
+            days.push(period.days[at].clone())
+            at += 1
+        }
+        parts.push(Period { range: Range { first, last }, days })
+    }
+    parts
+}
+
+/// The first density in which the section fits on one page, if necessary together with the closing. `layouts` are
+/// those which were needed so far, in the order of `DENSITIES`.
+priv fn fitting(mut layouts: Vec<Layout>, sections: Vec<Section>, index: u64, closing: Closing, closes: bool, t: Texts, l: Locale) -> Option<u64> {
+    for level in 0..DENSITIES.len() {
+        if level == layouts.len() { layouts.push(layout_of(DENSITIES[level], sections, closing, t, l)) }
+        let height = title_height(sections[index].title) + layouts[level].header_height()
+        for row in sections[index].rows { height += layouts[level].lay_out(row).height }
+        if closes { height += layouts[level].closing_height(closing) }
+        // One point is left for the rounding errors of the sum.
+        if height <= PAGE_HEIGHT - MARGIN - BODY_BOTTOM - 1.0 { return .Some(level) }
+    }
+    .None
+}
+
+/// The height of the closing with the gaps before its parts.
+priv fn Layout.closing_height(a: Layout, closing: Closing) -> f64 {
+    let height = 0.0
+    for row in closing.totals { height += BLOCK_GAP + a.lay_out(row).height }
+    if !closing.facts.is_empty() { height += BLOCK_GAP + closing.facts.len().to_f64() * (a.density.leading + FACT_GAP) }
+    if !closing.omitted.is_empty() { height += 4.0 + closing.omitted.len().to_f64() * OMITTED_LEADING }
+    height
+}
+
+/// Starts a new page. `tied` is the height of what has to stay on the same page as the last row.
+priv fn Report.draw_section(mut r: Report, section: Section, tied: f64) {
+    r.pages.push([])
+    r.y = PAGE_HEIGHT - MARGIN
+    r.page_has_rows = false
+    r.draw_title(section.title)
+    r.draw_header()
+
+    let blocks: Vec<Block> = []
+    for row in section.rows { blocks.push(r.layout.lay_out(row)) }
+    let body = r.body()
+    for i in 0..blocks.len() {
+        // The last day moves to the next page together with the total and what is tied to it, if all of it fits there.
+        let needed = blocks[i].height
+        if i + 2 == blocks.len() { needed += blocks[i + 1].height }
+        if i + 2 >= blocks.len() { needed += tied }
+        r.draw_row(blocks[i], if needed <= body { needed } else { blocks[i].height }, body)
+    }
+}
+
+priv fn Report.draw_closing(mut r: Report, closing: Closing, t: Texts, l: Locale) {
+    let height = r.layout.closing_height(closing)
+    if r.y - height < BODY_BOTTOM && height <= r.body() { r.new_page() }
+    for row in closing.totals {
+        r.y -= BLOCK_GAP
+        let block = r.layout.lay_out(row)
+        r.draw_row(block, block.height, r.body())
+    }
+
+    if !closing.facts.is_empty() { r.y -= BLOCK_GAP }
+    let leading = r.layout.density.leading + FACT_GAP
+    for f in closing.facts {
+        if r.y - leading < BODY_BOTTOM { r.new_page() }
+        r.y -= leading
+        let font = if f.strong { Font.Bold } else { Font.Regular }
+        r.cell(font, MARGIN, FACT_WIDTH, r.y + 3.0, encode_text(f.label), false, .Black)
+        r.cell(font, MARGIN, FACT_WIDTH, r.y + 3.0, encode_text(days_text(f.days, t, l)), true, .Black)
+    }
+
+    if !closing.omitted.is_empty() { r.y -= 4.0 }
+    for line in closing.omitted {
+        if r.y - OMITTED_LEADING < BODY_BOTTOM { r.new_page() }
+        r.y -= OMITTED_LEADING
+        r.text(.Regular, FOOTER_SIZE, MARGIN, r.y + 3.0, line, .Quiet)
+    }
 }
 
 /// The words of a cell; a word is not broken unless it is wider than its column.
@@ -146,8 +278,9 @@ priv fn day_row(d: Day, t: Texts, l: Locale) -> Row {
     ]
     Row {
         cells
+        warning: if d.open_warning() is .Some(warning) { words("! ${warning_text(warning, t)}") } else { [] }
         font: .Regular
-        gray: if quiet && d.absences.is_empty() { QUIET } else { BLACK }
+        ink: if quiet && d.absences.is_empty() { .Quiet } else { .Black }
         starts_week: weekday(d.day) == 0
         weekday: encode_text(l.weekday_short(weekday(d.day)))
         total: false
@@ -159,16 +292,16 @@ priv fn push_note(mut notes: Vec<str>, note: str) {
     if !text.is_empty() && !notes.contains(text) { notes.push(text) }
 }
 
-priv fn total_row(period: Period, t: Texts) -> Row {
+priv fn total_row(period: Period, label: str) -> Row {
     let cells: Vec<Vec<Vec<u8>>> = [
-        words(t.total)
+        words(label)
         []
         []
         words(format_duration(period.worked()))
         words(format_duration(period.due_target()))
         words(format_signed(period.difference() ?? 0))
     ]
-    Row { cells, font: .Bold, gray: BLACK, starts_week: false, weekday: [], total: true }
+    Row { cells, warning: [], font: .Bold, ink: .Black, starts_week: false, weekday: [], total: true }
 }
 
 priv fn words(text: str) -> Vec<Vec<u8>> {
@@ -199,7 +332,8 @@ priv fn wrap(source: Vec<Vec<u8>>, font: Font, size: f64, width: f64) -> Vec<Vec
         let candidate = line.clone()
         if !candidate.is_empty() { candidate.push(' ') }
         candidate.append_copy(word)
-        if font.width(candidate, size) <= width {
+        // A column is as wide as its widest line, whose width was added up in another order.
+        if font.width(candidate, size) <= width + 0.01 {
             line = candidate
         } else {
             if !line.is_empty() { lines.push(std.mem.take(mut line)) }
@@ -217,91 +351,128 @@ priv fn wrap(source: Vec<Vec<u8>>, font: Font, size: f64, width: f64) -> Vec<Vec
     lines
 }
 
-priv fn Report.measure(mut r: Report, period: Period, rows: Vec<Row>, t: Texts, l: Locale) {
+/// The columns are as wide as all rows together need them.
+priv fn layout_of(density: Density, sections: Vec<Section>, closing: Closing, t: Texts, l: Locale) -> Layout {
+    let size = density.size
     let titles: Vec<str> = [
         t.date.clone(), t.pdf_times.clone(), t.note.clone(), t.worked.clone(), t.target.clone(), t.difference.clone(),
     ]
+    let weekday_width = 0.0
     for i in 0..7u64 {
-        r.weekday_width = std.f64.max(r.weekday_width, Font.Regular.width(encode_text(l.weekday_short(i)), SIZE) + CELL_PADDING)
+        weekday_width = std.f64.max(weekday_width, Font.Regular.width(encode_text(l.weekday_short(i)), size) + CELL_PADDING)
     }
-    let date_width = 0.0
-    for d in period.days { date_width = std.f64.max(date_width, Font.Regular.width(encode_text(l.short_date(d.day)), SIZE)) }
 
-    r.widths = [std.f64.min(r.weekday_width + date_width + 2.0 * CELL_PADDING, 140.0), 0.0, 0.0]
-    let rest = CONTENT_WIDTH - r.widths[DATE_COLUMN]
+    // Always wide enough for the two slices of a normal day.
+    let sample = l.time(22 * 60 + 58)
+    let two_slices = line_width(words("$sample\u{2013}$sample, $sample\u{2013}$sample"), .Regular, size) + 2.0 * CELL_PADDING
+    let longest = two_slices
+    let date_width = 0.0
+    let numbers: Vec<f64> = []
     for i in FIRST_NUMBER_COLUMN..COLUMNS {
-        let widest = Font.Bold.width(encode_text(titles[i]), SIZE)
-        for row in rows { widest = std.f64.max(widest, line_width(row.cells[i], .Bold, SIZE)) }
+        let widest = Font.Bold.width(encode_text(titles[i]), size)
+        for row in closing.totals { widest = std.f64.max(widest, line_width(row.cells[i], .Bold, size)) }
+        numbers.push(widest)
+    }
+    for section in sections {
+        for row in section.rows {
+            for i in FIRST_NUMBER_COLUMN..COLUMNS {
+                let at = i - FIRST_NUMBER_COLUMN
+                numbers[at] = std.f64.max(numbers[at], line_width(row.cells[i], .Bold, size))
+            }
+            if !row.total {
+                date_width = std.f64.max(date_width, line_width(row.cells[DATE_COLUMN], .Regular, size))
+                longest = std.f64.max(longest, line_width(row.cells[TIMES_COLUMN], .Regular, size) + 2.0 * CELL_PADDING)
+            }
+        }
+    }
+
+    let widths: Vec<f64> = [std.f64.min(weekday_width + date_width + 2.0 * CELL_PADDING, 140.0), 0.0, 0.0]
+    let rest = CONTENT_WIDTH - widths[DATE_COLUMN]
+    for widest in numbers {
         let width = std.f64.min(std.f64.max(widest + 2.0 * CELL_PADDING, 38.0), 70.0)
-        r.widths.push(width)
+        widths.push(width)
         rest -= width
     }
-
-    // Always wide enough for the two slices of a normal day. Longer content, like a correction after them,
-    // only widens the column as long as this leaves half of the room to the notes.
-    let sample = l.time(22 * 60 + 58)
-    let two_slices = line_width(words("$sample\u{2013}$sample, $sample\u{2013}$sample"), .Regular, SIZE) + 2.0 * CELL_PADDING
-    let longest = two_slices
-    for row in rows {
-        longest = std.f64.max(longest, line_width(row.cells[TIMES_COLUMN], .Regular, SIZE) + 2.0 * CELL_PADDING)
-    }
+    // Longer content, like a correction after the two slices, only widens the column as long as this leaves half of
+    // the room to the notes.
     let limit = std.f64.min(std.f64.max(two_slices, rest * 0.5), rest * 0.68)
-    r.widths[TIMES_COLUMN] = std.f64.min(longest, limit)
-    r.widths[NOTE_COLUMN] = rest - r.widths[TIMES_COLUMN]
+    widths[TIMES_COLUMN] = std.f64.min(longest, limit)
+    widths[NOTE_COLUMN] = rest - widths[TIMES_COLUMN]
 
-    for i in 0..COLUMNS { r.header.push(wrap(words(titles[i]), .Bold, SIZE, r.widths[i] - 2.0 * CELL_PADDING)) }
+    let header: Vec<Vec<Vec<u8>>> = []
+    for i in 0..COLUMNS { header.push(wrap(words(titles[i]), .Bold, size, widths[i] - 2.0 * CELL_PADDING)) }
+    Layout { density, widths, weekday_width, header }
 }
 
-priv fn Report.header_height(r: Report) -> f64 {
+priv fn Layout.row_height(a: Layout, lines: u64) -> f64 { lines.to_f64() * a.density.leading + 2.0 * a.density.padding }
+
+priv fn Layout.header_height(a: Layout) -> f64 {
     let lines: u64 = 1
-    for cell in r.header { lines = std.num.max(lines, cell.len()) }
-    lines.to_f64() * LEADING + 2.0 * ROW_PADDING
+    for cell in a.header { lines = std.num.max(lines, cell.len()) }
+    a.row_height(lines)
 }
 
-priv fn Report.lay_out(r: Report, move row: Row) -> Block {
+priv fn Layout.lay_out(a: Layout, row: Row) -> Block {
     let lines: Vec<Vec<Vec<u8>>> = []
     let count: u64 = 1
+    let warnings: u64 = 0
     for i in 0..COLUMNS {
-        let width = r.widths[i]
+        let width = a.widths[i]
         if i == DATE_COLUMN {
             // The label of the total may use the empty columns next to it, and the date shares its column with
             // the weekday.
-            width = if row.total { width + r.widths[TIMES_COLUMN] + r.widths[NOTE_COLUMN] } else { width - r.weekday_width }
+            width = if row.total { width + a.widths[TIMES_COLUMN] + a.widths[NOTE_COLUMN] } else { width - a.weekday_width }
         }
-        let cell = wrap(row.cells[i], row.font, SIZE, width - 2.0 * CELL_PADDING)
+        let cell = wrap(row.cells[i], row.font, a.density.size, width - 2.0 * CELL_PADDING)
+        if i == NOTE_COLUMN && !row.warning.is_empty() {
+            let both = wrap(row.warning, .Bold, a.density.size, width - 2.0 * CELL_PADDING)
+            warnings = both.len()
+            for line in cell { both.push(line.clone()) }
+            cell = both
+        }
         count = std.num.max(count, cell.len())
         lines.push(cell)
     }
-    Block { row, lines, count }
+    Block { row: row.clone(), lines, count, warnings, height: a.row_height(count) }
 }
 
+/// The height for rows on a page which continues another one.
+priv fn Report.body(r: Report) -> f64 { PAGE_HEIGHT - MARGIN - r.layout.header_height() - BODY_BOTTOM }
+
+/// Continues on another page.
 priv fn Report.new_page(mut r: Report) {
-    let continuation = !r.pages.is_empty()
     r.pages.push([])
     r.y = PAGE_HEIGHT - MARGIN
     r.page_has_rows = false
-    if continuation { r.draw_header() }
+    r.draw_header()
 }
 
-priv fn Report.draw_title(mut r: Report, title: str) {
+priv fn title_lines(title: str) -> Vec<Vec<u8>> {
     let lines = wrap(words(title), .Bold, TITLE_SIZE, CONTENT_WIDTH)
-    for i in 0..std.num.min(lines.len(), 3) {
-        r.text(.Bold, TITLE_SIZE, MARGIN, r.y - TITLE_SIZE + 2.0, lines[i], BLACK)
+    if lines.len() > 3 { lines.truncate(3) }
+    lines
+}
+
+priv fn title_height(title: str) -> f64 { title_lines(title).len().to_f64() * (TITLE_SIZE + 4.0) + 8.0 }
+
+priv fn Report.draw_title(mut r: Report, title: str) {
+    for line in title_lines(title) {
+        r.text(.Bold, TITLE_SIZE, MARGIN, r.y - TITLE_SIZE + 2.0, line, .Black)
         r.y -= TITLE_SIZE + 4.0
     }
     r.y -= 8.0
 }
 
 priv fn Report.draw_header(mut r: Report) {
-    let height = r.header_height()
+    let height = r.layout.header_height()
     r.put("0.92 g ${decimal(MARGIN)} ${decimal(r.y - height)} ${decimal(CONTENT_WIDTH)} ${decimal(height)} re f\n")
     let x = MARGIN
     for i in 0..COLUMNS {
-        let cell = r.header[i].clone()
+        let cell = r.layout.header[i].clone()
         for line in 0..cell.len() {
-            r.cell(.Bold, x, r.widths[i], r.baseline(line), cell[line], i >= FIRST_NUMBER_COLUMN, BLACK)
+            r.cell(.Bold, x, r.layout.widths[i], r.baseline(line), cell[line], i >= FIRST_NUMBER_COLUMN, .Black)
         }
-        x += r.widths[i]
+        x += r.layout.widths[i]
     }
     r.y -= height
     r.line(0.8, 0.3)
@@ -313,11 +484,11 @@ priv fn Report.draw_row(mut r: Report, block: Block, needed: f64, body: f64) {
     if r.y - needed < BODY_BOTTOM && needed <= body { r.new_page() }
     let first: u64 = 0
     while first < block.count {
-        let fitting = std.num.max(((r.y - BODY_BOTTOM - 2.0 * ROW_PADDING) / LEADING).to_i64(), 0).to_u64()
+        let fitting = std.num.max(((r.y - BODY_BOTTOM - 2.0 * r.layout.density.padding) / r.layout.density.leading).to_i64(), 0).to_u64()
         let remaining = block.count - first
         // Rows are only split if they are higher than a page. A page without rows takes at least one line, so
         // that the loop always ends.
-        if fitting < remaining && (block.height() <= body || fitting < 3) && r.page_has_rows {
+        if fitting < remaining && (block.height <= body || fitting < 3) && r.page_has_rows {
             r.new_page()
         } else {
             let count = std.num.min(std.num.max(fitting, 1), remaining)
@@ -337,31 +508,33 @@ priv fn Report.draw_lines(mut r: Report, block: Block, first: u64, count: u64) {
     let x = MARGIN
     for i in 0..COLUMNS {
         let left = x
-        let width = r.widths[i]
+        let width = r.layout.widths[i]
         if i == DATE_COLUMN && !block.row.total {
             if first == 0 {
-                r.text(block.row.font, SIZE, x + CELL_PADDING, r.baseline(0), block.row.weekday, block.row.gray)
+                r.text(block.row.font, r.layout.density.size, x + CELL_PADDING, r.baseline(0), block.row.weekday, block.row.ink)
             }
-            left += r.weekday_width
-            width -= r.weekday_width
+            left += r.layout.weekday_width
+            width -= r.layout.weekday_width
         }
         for line in first..std.num.min(first + count, block.lines[i].len()) {
             let baseline = r.baseline(line - first)
-            r.cell(block.row.font, left, width, baseline, block.lines[i][line], i >= FIRST_NUMBER_COLUMN, block.row.gray)
+            let warns = i == NOTE_COLUMN && line < block.warnings
+            let font = if warns { Font.Bold } else { block.row.font }
+            r.cell(font, left, width, baseline, block.lines[i][line], i >= FIRST_NUMBER_COLUMN, if warns { .Warning } else { block.row.ink })
         }
-        x += r.widths[i]
+        x += r.layout.widths[i]
     }
 
-    r.y -= count.to_f64() * LEADING + 2.0 * ROW_PADDING
+    r.y -= r.layout.row_height(count)
     r.page_has_rows = true
     if !block.row.total { r.line(0.4, 0.82) }
 }
 
-priv fn Report.baseline(r: Report, line: u64) -> f64 { r.y - ROW_PADDING - line.to_f64() * LEADING - SIZE + 0.8 }
+priv fn Report.baseline(r: Report, line: u64) -> f64 { r.y - r.layout.density.padding - line.to_f64() * r.layout.density.leading - r.layout.density.size + 0.8 }
 
-priv fn Report.cell(mut r: Report, font: Font, x: f64, width: f64, baseline: f64, text: [u8], right: bool, gray: f64) {
-    let left = if right { x + width - CELL_PADDING - font.width(text, SIZE) } else { x + CELL_PADDING }
-    r.text(font, SIZE, left, baseline, text, gray)
+priv fn Report.cell(mut r: Report, font: Font, x: f64, width: f64, baseline: f64, text: [u8], right: bool, ink: Ink) {
+    let left = if right { x + width - CELL_PADDING - font.width(text, r.layout.density.size) } else { x + CELL_PADDING }
+    r.text(font, r.layout.density.size, left, baseline, text, ink)
 }
 
 priv fn Report.draw_footers(mut r: Report, info: ReportInfo, t: Texts, l: Locale) {
@@ -371,8 +544,8 @@ priv fn Report.draw_footers(mut r: Report, info: ReportInfo, t: Texts, l: Locale
     for i in 0..count {
         let number = encode_text(fill(t.pdf_page, ["${i + 1}", "$count"]))
         let right = PAGE_WIDTH - MARGIN - Font.Regular.width(number, FOOTER_SIZE)
-        push_text(mut r.pages[i], .Regular, FOOTER_SIZE, MARGIN, FOOTER_BASELINE, created, QUIET)
-        push_text(mut r.pages[i], .Regular, FOOTER_SIZE, right, FOOTER_BASELINE, number, QUIET)
+        push_text(mut r.pages[i], .Regular, FOOTER_SIZE, MARGIN, FOOTER_BASELINE, created, .Quiet)
+        push_text(mut r.pages[i], .Regular, FOOTER_SIZE, right, FOOTER_BASELINE, number, .Quiet)
     }
 }
 
@@ -382,9 +555,9 @@ priv fn Report.line(mut r: Report, thickness: f64, gray: f64) {
     r.put("${decimal(gray)} G ${decimal(thickness)} w ${decimal(MARGIN)} $y m ${decimal(MARGIN + CONTENT_WIDTH)} $y l S\n")
 }
 
-priv fn Report.text(mut r: Report, font: Font, size: f64, x: f64, y: f64, text: [u8], gray: f64) {
+priv fn Report.text(mut r: Report, font: Font, size: f64, x: f64, y: f64, text: [u8], ink: Ink) {
     let page = r.pages.len() - 1
-    push_text(mut r.pages[page], font, size, x, y, text, gray)
+    push_text(mut r.pages[page], font, size, x, y, text, ink)
 }
 
 priv fn Report.put(mut r: Report, operation: str) {
@@ -392,12 +565,12 @@ priv fn Report.put(mut r: Report, operation: str) {
     r.pages[page].push_str(operation)
 }
 
-priv fn push_text(mut out: Vec<u8>, font: Font, size: f64, x: f64, y: f64, text: [u8], gray: f64) {
+priv fn push_text(mut out: Vec<u8>, font: Font, size: f64, x: f64, y: f64, text: [u8], ink: Ink) {
     let name = match font {
         .Regular => "F1"
         .Bold => "F2"
     }
-    out.push_str("BT ${decimal(gray)} g /$name ${decimal(size)} Tf ${decimal(x)} ${decimal(y)} Td (")
+    out.push_str("BT ${ink.operator()} /$name ${decimal(size)} Tf ${decimal(x)} ${decimal(y)} Td (")
     for c in text {
         if c == '(' || c == ')' || c == '\\' { out.push('\\') }
         out.push(c)

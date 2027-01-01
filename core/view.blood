@@ -216,6 +216,13 @@ priv fn day_page(s: State, k: Look) -> str {
         let hint = if day.state == .Running { t.state_running_hint } else { t.state_incomplete_hint }
         out.push("<p class='state ${state_class(day.state)}'><strong>${esc(state_text(day.state, t))}</strong> \u{2013} ${esc(hint)}</p>")
     }
+    if day.open_warning() is .Some(warning) {
+        out.push(warning_button(day, warning, k))
+        out.push("<p class='hint warning-hint'>${esc(t.warning_hint)}</p>")
+    } else if day.warning is .Some(warning) {
+        out.push("<p class='hint warning-dismissed'>${esc(fill(t.warning_hidden, [warning_text(warning, t)]))}")
+        out.push(" <button type='button' class='button' data-action='warning-restore' data-arg='${iso(day.day)}'>${esc(t.warning_restore)}</button></p>")
+    }
     out.push("</section><section aria-labelledby='entries-title'><h2 id='entries-title'>${esc(t.entries)}</h2>")
     if !day.inactive.is_empty() { out.push("<p class='hint inactive-hint'>${esc(t.inactive_hint)}</p>") }
     if day.count() == 0 && day.inactive.is_empty() && day.absences.is_empty() {
@@ -227,6 +234,21 @@ priv fn day_page(s: State, k: Look) -> str {
     out.push("<button type='button' class='button add-hours' data-action='add-hours'>${esc(t.add_hours)}</button>")
     out.push("<button type='button' class='button add-absence' data-action='add-absence'>${esc(t.add_absence)}</button></div></section>")
     if s.dialog is .Some(dialog) { out.push(dialog_view(dialog, s, k)) }
+    out
+}
+
+pub fn warning_text(warning: Warning, t: Texts) -> str {
+    match warning {
+        .NoEntries => t.warning_no_entries.clone()
+        .NoBreak => t.warning_no_break.clone()
+    }
+}
+
+/// The warning itself, which a click dismisses.
+priv fn warning_button(day: Day, warning: Warning, k: Look) -> str {
+    let out = "<button type='button' class='warning' data-action='warning-dismiss' data-arg='${iso(day.day)}' title='${esc(k.t.warning_dismiss)}'>"
+    out.push("<span aria-hidden='true'>\u{26a0}</span> <span>${esc(warning_text(warning, k.t))}</span>")
+    out.push("<span class='visually-hidden'> (${esc(k.t.warning_dismiss)})</span></button>")
     out
 }
 
@@ -328,6 +350,7 @@ priv fn dialog_view(dialog: Dialog, s: State, k: Look) -> str {
                 half = days == HALF_DAY
                 title = t.edit_absence.clone()
             }
+            .Dismissed(_) => {}
         }
     }
 
@@ -465,7 +488,9 @@ priv fn day_table(days: Vec<Day>, long_dates: bool, s: State, k: Look) -> str {
         if !d.inactive.is_empty() {
             out.push("<small class='inactive-count'>${esc(fill(t.inactive_count, ["${d.inactive.len()}"]))}</small>")
         }
-        out.push("</a></th><td class='worked'>${format_duration(d.worked)}</td><td class='target'>${format_duration(d.target)}</td>")
+        out.push("</a>")
+        if d.open_warning() is .Some(warning) { out.push(warning_button(d, warning, k)) }
+        out.push("</th><td class='worked'>${format_duration(d.worked)}</td><td class='target'>${format_duration(d.target)}</td>")
         out.push("<td>${difference(d.difference(), k)}</td></tr>")
     }
     out.push("</tbody></table>")

@@ -19,6 +19,8 @@ pub struct Day {
     /// They have no influence on anything else.
     pub inactive: Vec<Entry>
     pub absences: Vec<Entry>
+    /// The warnings which the user has dismissed for this day, whether or not they still apply.
+    pub dismissed: Vec<Entry>
     pub off: Off
     /// Minutes of each pair of `stamps`. The last pair may have no second timestamp.
     pub pairs: Vec<i64>
@@ -29,10 +31,19 @@ pub struct Day {
     /// Such days do not count towards the target of a period.
     pub due: bool
     pub state: DayState
+    /// Whether or not the user has dismissed it.
+    pub warning: Option<Warning>
 }
 
 /// Without absences, which are no work.
 pub fn Day.count(d: Day) -> u64 { d.stamps.len() + d.amounts.len() }
+
+/// The warning to show, if the user has not dismissed it.
+pub fn Day.open_warning(d: Day) -> Option<Warning> {
+    let .Some(warning) = d.warning else { return .None }
+    for e in d.dismissed { if e.value == .Dismissed(warning) { return .None } }
+    .Some(warning)
+}
 
 /// Worked minus target, or `.None` if the day is not due.
 pub fn Day.difference(d: Day) -> Option<i64> { if d.due { .Some(d.worked - d.target) } else { .None } }
@@ -52,12 +63,15 @@ pub struct Now {
     pub today: i64
 }
 
+/// A workday whose target is longer than this needs a break, so it has more than two timestamps.
+pub const BREAK_TARGET: i64 = 300
+
 /// The earliest day with work. An absence does not start the recording: otherwise entering the holidays of a
 /// whole year would make every workday since January due.
 pub fn first_day(entries: Vec<Entry>) -> Option<i64> {
     let first: Option<i64> = .None
     for e in entries {
-        if !e.inactive && !e.is_absence() && (first is .None || e.day < (first ?? 0)) { first = .Some(e.day) }
+        if !e.inactive && e.is_work() && (first is .None || e.day < (first ?? 0)) { first = .Some(e.day) }
     }
     first
 }
@@ -94,6 +108,7 @@ priv fn summarize_day(day: i64, move entries: Vec<Entry>, settings: Settings, fi
     let amounts: Vec<Entry> = []
     let inactive: Vec<Entry> = []
     let absences: Vec<Entry> = []
+    let dismissed: Vec<Entry> = []
     let worked: i64 = 0
     for e in move entries {
         if e.inactive {
@@ -102,6 +117,8 @@ priv fn summarize_day(day: i64, move entries: Vec<Entry>, settings: Settings, fi
             stamps.push(e)
         } else if e.is_absence() {
             absences.push(e)
+        } else if !e.is_work() {
+            dismissed.push(e)
         } else {
             worked += e.amount()
             amounts.push(e)
@@ -134,18 +151,28 @@ priv fn summarize_day(day: i64, move entries: Vec<Entry>, settings: Settings, fi
     }
     let off = off_on(day, absences, settings)
     let present = FULL_DAY - off.vacation - off.holiday
+    let target = (settings.target(day) * present + FULL_DAY / 2) / FULL_DAY
+
+    // Today is not over yet, and a day without a target is no workday or is taken off.
+    let warning: Option<Warning> = .None
+    if (recorded || begun) && day < now.today && target > 0 {
+        if !recorded { warning = .Some(.NoEntries) }
+        if stamps.len() == 2 && target > BREAK_TARGET { warning = .Some(.NoBreak) }
+    }
     Day {
         day
         stamps
         amounts
         inactive
         absences
+        dismissed
         off
         pairs
         worked
-        target: (settings.target(day) * present + FULL_DAY / 2) / FULL_DAY
+        target
         due: recorded || begun
         state
+        warning
     }
 }
 

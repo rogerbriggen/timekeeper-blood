@@ -200,6 +200,7 @@ pub struct Texts {
     pub warning_dismissed: str
     pub warning_hidden: str
     pub warning_hint: str
+    pub warning_incomplete: str
     pub warning_no_break: str
     pub warning_no_entries: str
     pub warning_restore: str
@@ -452,6 +453,7 @@ priv fn english() -> Texts {
         warning_dismissed: "Warning dismissed."
         warning_hidden: "Dismissed: {0}"
         warning_hint: "Click the warning to dismiss it if the day is correct."
+        warning_incomplete: "Timestamp missing"
         warning_no_break: "Only 2 timestamps"
         warning_no_entries: "Nothing recorded"
         warning_restore: "Show again"
@@ -674,6 +676,7 @@ priv fn german() -> Texts {
         warning_dismissed: "Warnung ausgeblendet."
         warning_hidden: "Ausgeblendet: {0}"
         warning_hint: "Klicke auf die Warnung, um sie auszublenden, wenn der Tag so stimmt."
+        warning_incomplete: "Stempelung fehlt"
         warning_no_break: "Nur 2 Stempelungen"
         warning_no_entries: "Nichts eingetragen"
         warning_restore: "Wieder anzeigen"

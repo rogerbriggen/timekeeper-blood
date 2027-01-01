@@ -18,13 +18,15 @@ pub fn Stamp.day(s: Stamp) -> i64 { (s.local - s.minute()) / DAY_MINUTES }
 @derive(Copy, Eq, Show)
 pub enum Absence { Vacation, Holiday }
 
-/// What can be wrong with a workday.
+/// What can be wrong with a day.
 @derive(Copy, Eq, Show)
 pub enum Warning {
     /// Nothing is recorded.
     NoEntries
     /// There are only two timestamps although the target needs a break.
     NoBreak
+    /// The number of timestamps is odd, so the last one counts as zero.
+    Incomplete
 }
 
 @derive(Copy, Eq, Show)

@@ -117,6 +117,7 @@ pub fn Warning.id(w: Warning) -> str {
     match w {
         .NoEntries => "NoEntriesDismissed"
         .NoBreak => "NoBreakDismissed"
+        .Incomplete => "IncompleteDismissed"
     }
 }
 
@@ -197,6 +198,7 @@ priv fn read_fields(at: std.json.Cursor) -> Option<Entry> fails { std.json.Bad }
         "Holiday" => Value.Off { kind: .Holiday, days: read_days(at, 1.0)? }
         "NoEntriesDismissed" => Value.Dismissed(.NoEntries)
         "NoBreakDismissed" => Value.Dismissed(.NoBreak)
+        "IncompleteDismissed" => Value.Dismissed(.Incomplete)
         _ => return .None
     }
     .Some(Entry {
@@ -211,7 +213,8 @@ priv fn read_fields(at: std.json.Cursor) -> Option<Entry> fails { std.json.Bad }
 
 /// Whether this version knows entries of this kind.
 pub fn is_known_kind(kind: str) -> bool {
-    for known in ["Timestamp", "Duration", Absence.Vacation.id(), Absence.Holiday.id(), Warning.NoEntries.id(), Warning.NoBreak.id()] {
+    for known in ["Timestamp", "Duration", Absence.Vacation.id(), Absence.Holiday.id(), Warning.NoEntries.id(), Warning.NoBreak.id(),
+        Warning.Incomplete.id()] {
         if kind == known { return true }
     }
     false

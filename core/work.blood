@@ -153,9 +153,12 @@ priv fn summarize_day(day: i64, move entries: Vec<Entry>, settings: Settings, fi
     let present = FULL_DAY - off.vacation - off.holiday
     let target = (settings.target(day) * present + FULL_DAY / 2) / FULL_DAY
 
-    // Today is not over yet, and a day without a target is no workday or is taken off.
+    // Today is not over yet. A timestamp is missing on any day, but the others need a target: without one the day is
+    // no workday or is taken off.
     let warning: Option<Warning> = .None
-    if (recorded || begun) && day < now.today && target > 0 {
+    if day < now.today && state == .Incomplete {
+        warning = .Some(.Incomplete)
+    } else if (recorded || begun) && day < now.today && target > 0 {
         if !recorded { warning = .Some(.NoEntries) }
         if stamps.len() == 2 && target > BREAK_TARGET { warning = .Some(.NoBreak) }
     }

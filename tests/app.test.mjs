@@ -903,6 +903,52 @@ test('the PDF contains the warnings which are not dismissed', async () => {
     assert.ok(!after.includes('Stempelungen') && after.includes('(! Nichts eingetragen)'));
 });
 
+test('a day with a missing timestamp shows a warning on every page and in the PDF, also at the weekend', async () => {
+    const b = await Browser.open();
+    // A Saturday, a Monday with three timestamps, and today, which is not over yet.
+    const days = [['2026-12-19', '08:00'], ['2026-12-21', '08:00', '12:00', '13:00'], ['2026-12-22', '08:00', '12:00', '13:00', '17:00'],
+        ['2026-12-23', '08:00', '12:00', '13:00', '17:00'], ['2026-12-24', '08:00']];
+    for (const [date, ...times] of days) {
+        times.forEach(time => b.entries.set(idOf(date, time), stamp(date, time)));
+    }
+    b.reload();
+    const both = ['2026-12-19 Stempelung fehlt', '2026-12-21 Stempelung fehlt'];
+    const count = () => {
+        b.open('#/month/2026-12-24');
+        b.click('month-pdf');
+        return pdfPages(b.file.content).join('').split('(! Stempelung fehlt)').length - 1;
+    };
+    assert.equal(count(), 2);
+    assert.deepEqual(warnings(b), both);
+    b.open('#/week/2026-12-19');
+    assert.deepEqual(warnings(b), both.slice(0, 1));
+    b.open('#/day/2026-12-19');
+    assert.deepEqual(warnings(b), both.slice(0, 1));
+
+    b.click('warning-dismiss');
+    assert.deepEqual(warnings(b), []);
+    assert.match(b.html, /Ausgeblendet: Stempelung fehlt/);
+    assert.equal(count(), 1);
+    const text = exportAs(b, 'json').toString('utf8');
+    assert.ok(text.includes('"IncompleteDismissed"'));
+    const other = await Browser.open({ hash: '#/export' });
+    other.send({ type: 'import', text });
+    other.click('import');
+    other.open('#/month/2026-12-24');
+    assert.deepEqual(warnings(other), both.slice(1));
+
+    // The missing timestamp makes the day complete.
+    other.open('#/day/2026-12-21');
+    // At the same time both browsers would give the same id.
+    other.wait(1);
+    other.click('add-timestamp');
+    other.submit({ date: '2026-12-21', time: '17:00', note: '' });
+    assert.deepEqual(warnings(other), []);
+    b.open('#/day/2026-12-19');
+    b.click('warning-restore');
+    assert.deepEqual(warnings(b), both.slice(0, 1));
+});
+
 test('a dismissed warning is in the backup but not in the Excel file', async () => {
     const a = await withWarnings();
     a.open('#/week/2026-12-24');

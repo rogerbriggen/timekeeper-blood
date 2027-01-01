@@ -451,6 +451,19 @@ test('only entries with a UUID are imported, and an entry has the same one in ev
     assert.deepEqual(b.list.map(e => e.id), [id]);
     b.send({ type: 'import', text: JSON.stringify({ formatVersion: 1, entries: [{ ...entry, id: id.toUpperCase() }] }) });
     assert.match(b.html, /Neu: 0, geändert: 0, unverändert: 1/);
+
+    // Earlier versions have stored capital letters as they were.
+    const old = { ...entry, id: id.toUpperCase() };
+    const c = await Browser.open();
+    c.entries.set(old.id, old);
+    c.send({ type: 'data', ...c.data });
+    c.open('#/export');
+    c.send({ type: 'import', text: JSON.stringify({ formatVersion: 1, entries: [old, entry] }) });
+    assert.match(c.html, /Neu: 0, geändert: 0, unverändert: 2/);
+    c.send({ type: 'import', text: JSON.stringify({ formatVersion: 1, entries: [{ ...old, note: 'x', modifiedAt: '2026-07-02T00:00:00+00:00' }] }) });
+    assert.match(c.html, /Neu: 0, geändert: 1, unverändert: 0/);
+    c.click('import');
+    assert.deepEqual(c.list.map(e => [e.id, e.note]), [[old.id, 'x']]);
 });
 
 test('an entry with another id which is stored already stays', async () => {

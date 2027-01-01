@@ -548,7 +548,7 @@ priv fn export_page(s: State, k: Look) -> str {
     out.push("</fieldset>")
     if s.form.format == .Json { out.push("<p class='hint json-hint'>${esc(t.json_hint)}</p>") }
     out.push(alert(s.form.problem, k))
-    if !s.form.done.is_empty() { out.push("<p class='success' role='status'>${esc(fill(t.exported, [s.form.done.clone()]))}</p>") }
+    if !s.form.done.is_empty() { out.push("<p class='success' role='status'>${esc(fill(t.exported, [s.form.done.clone()]))}${if s.is_simplified { " ${esc(t.pdf_simplified)}" } else { "" }}</p>") }
     out.push("<button type='submit' class='button primary'>${esc(t.export_button)}</button></form>")
     out.push(import_card(s.imported, k))
     out.push("<p class='hint'>${esc(t.local_data)}</p>")

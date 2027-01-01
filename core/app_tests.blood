@@ -124,8 +124,21 @@ test "an allowance without days and unknown workdays change nothing" {
 }
 
 test "characters which the PDF fonts do not have are replaced" {
-    assert encode_text("Aü€–Łőș\u{301}\u{200b}\t漢") == [0x41, 0xfc, 0x80, 0x96, 0x4c, 0x6f, 0x3f, 0x20, 0x3f]
+    assert encode_text("Aü€–Łőș\u{301}\u{200b}\t漢") == [0x41, 0xfc, 0x80, 0x96, 0x4c, 0x6f, 0x73, 0x20, 0x3f]
+    assert encode_text("ȘȚțẞЖ") == [0x53, 0x54, 0x74, 0xdf, 0x3f]
     assert Font.Regular.width(encode_text("i"), 1000.0) == 222.0
+}
+
+test "an accent after its letter gives the same as the letter with the accent" {
+    for (apart, together) in [("Zu\u{308}rich", "Zürich"), ("A\u{300}e\u{301}i\u{302}n\u{303}A\u{30a}c\u{327}", "ÀéîñÅç"),
+        ("s\u{30c}Z\u{30c}Y\u{308}y\u{308}", "šŽŸÿ")] {
+        assert encode_text(apart) == encode_text(together)
+        assert is_encodable(apart) && is_encodable(together)
+    }
+    // Without a letter, or with one which the fonts do not have with this accent.
+    assert encode_text("\u{308}x\u{308}") == [0x78]
+    for text in ["x\u{308}", "\u{308}", "Łódź", "ș", "Привет", "😀"] { assert !is_encodable(text) }
+    for text in ["", "Grüße – 12 €", "a\u{ad}b\u{200b}\u{a0}c\t\u{2011}"] { assert is_encodable(text) }
 }
 
 test "a change is shown only after it was stored" {

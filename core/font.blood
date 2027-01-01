@@ -58,9 +58,17 @@ pub fn Font.width(f: Font, text: [u8], size: f64) -> f64 {
 }
 
 /// Encodes a text. Every kind of white space and control character becomes a space, and a character which
-/// the fonts do not have its base letter or a question mark.
-pub fn encode_text(text: str) -> Vec<u8> {
+/// the fonts do not have a similar letter or a question mark.
+pub fn encode_text(text: str) -> Vec<u8> { encode(text).bytes }
+
+/// Whether the fonts have all characters of the text. White space and what is invisible does not count.
+pub fn is_encodable(text: str) -> bool { encode(text).exact }
+
+priv struct Encoded { bytes: Vec<u8>, exact: bool }
+
+priv fn encode(text: str) -> Encoded {
     let out: Vec<u8> = []
+    let exact = true
     for c in text.chars() {
         let code: u32 = c
         if code >= 0x21 && code <= 0x7e {
@@ -74,18 +82,69 @@ pub fn encode_text(text: str) -> Vec<u8> {
             out.push(high)
         } else if code >= 0x100 && code <= 0x17f {
             out.push(LATIN_BASES.byte((code - 0x100).to_u64()))
+            exact = false
         } else if code == 0x2212 || code == 0x2010 || code == 0x2011 {
             out.push('-')
+        } else if code >= 0x300 && code <= 0x36f {
+            // Some devices write an accent as a character of its own after the letter.
+            let letter: u8 = if out.is_empty() { 0 } else { out[out.len() - 1] }
+            if with_accent(letter, code) is .Some(composed) {
+                out[out.len() - 1] = composed
+            } else {
+                exact = false
+            }
+        } else if similar_letter(code) is .Some(letter) {
+            out.push(letter)
+            exact = false
         } else if !is_invisible(code) {
             out.push('?')
+            exact = false
         }
     }
-    out
+    Encoded { bytes: out, exact }
 }
 
-/// Accents without a letter, joiners, direction marks and variation selectors.
+/// The code of a letter together with the accent which follows it, if the fonts have it.
+priv fn with_accent(letter: u8, accent: u32) -> Option<u8> {
+    let (letters, composed) = match accent {
+        0x300 => ("AEIOUaeiou", "ÀÈÌÒÙàèìòù")
+        0x301 => ("AEIOUYaeiouy", "ÁÉÍÓÚÝáéíóúý")
+        0x302 => ("AEIOUaeiou", "ÂÊÎÔÛâêîôû")
+        0x303 => ("ANOano", "ÃÑÕãñõ")
+        0x308 => ("AEIOUYaeiouy", "ÄËÏÖÜŸäëïöüÿ")
+        0x30a => ("Aa", "Åå")
+        0x30c => ("SZsz", "ŠŽšž")
+        0x327 => ("Cc", "Çç")
+        _ => return .None
+    }
+    let at: u64 = 0
+    for c in composed.chars() {
+        if letters.byte(at) == letter {
+            let code: u32 = c
+            return if code <= 0xff { .Some(code.to_u8()) } else { high_code(code) }
+        }
+        at += 1
+    }
+    .None
+}
+
+/// For letters after U+017F which languages with a Latin alphabet use today.
+priv fn similar_letter(code: u32) -> Option<u8> {
+    match code {
+        // Romanian, with a comma below.
+        0x218 => .Some('S')
+        0x219 => .Some('s')
+        0x21a => .Some('T')
+        0x21b => .Some('t')
+        // The capital sharp s.
+        0x1e9e => .Some(0xdf)
+        _ => .None
+    }
+}
+
+/// Joiners, direction marks and variation selectors.
 priv fn is_invisible(code: u32) -> bool {
-    (code >= 0x300 && code <= 0x36f) || (code >= 0x200b && code <= 0x200f) || (code >= 0x202a && code <= 0x202e)
+    (code >= 0x200b && code <= 0x200f) || (code >= 0x202a && code <= 0x202e)
         || (code >= 0x2060 && code <= 0x206f) || (code >= 0xfe00 && code <= 0xfe0f) || code == 0xfeff
 }
 

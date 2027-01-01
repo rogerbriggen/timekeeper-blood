@@ -16,7 +16,9 @@ priv const HOURS: u64 = 4
 priv const TIME: u64 = 5
 priv const BOLD_HOURS: u64 = 6
 
-/// Days from 1899-12-30, the start of the calendar in Excel, to 1970-01-01.
+/// Days from 1899-12-30, the start of the calendar in Excel, to 1970-01-01. Excel also counts 1900-02-29, which did not
+/// exist, so it shows the days before it one day too late. That stays: other numbers would be wrong in LibreOffice,
+/// and in Excel the weekdays would be wrong instead.
 priv const EXCEL_EPOCH: i64 = 25569
 
 priv enum Cell {

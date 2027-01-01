@@ -161,6 +161,8 @@ pub struct State {
     pub update_available: bool
     /// Content of the last export.
     pub file: Vec<u8>
+    /// The last export is a PDF which does not have all characters of the notes.
+    pub is_simplified: bool
     link_times: Vec<i64>
     pending: Option<Pending>
     effects: Effects
@@ -199,6 +201,7 @@ pub fn State.new() -> State {
         copied: .None
         update_available: false
         file: []
+        is_simplified: false
         link_times: []
         pending: .None
         effects: Effects.none()
@@ -1116,6 +1119,7 @@ priv fn State.export(mut s: State, range: Range, format: FileFormat) needs { Zon
     let t = s.texts()
     let l = s.locale()
     let entries = entries_in(s.entries, range)
+    s.is_simplified = false
     s.file = match format {
         .Excel => {
             let period = summarize(s.entries, range, s.settings, s.now)
@@ -1129,6 +1133,7 @@ priv fn State.export(mut s: State, range: Range, format: FileFormat) needs { Zon
         }
         .Pdf => {
             let period = summarize(s.entries, range, s.settings, s.now)
+            s.is_simplified = !has_exact_notes(period)
             let info = ReportInfo { title: report_title(range, t, l), created: stamp_at(s.now.utc) }
             export_pdf(period, absence_facts(period, s.entries, s.settings, t, l), info, t, l)
         }
@@ -1157,7 +1162,9 @@ priv fn State.finish_file(mut s: State, name: str, ok: bool, cancelled: bool) {
     } else if s.route == .Export {
         s.form.done = name.clone()
     } else {
-        s.show_toast(fill(s.texts().exported, [name.clone()]), .None)
+        let t = s.texts()
+        let text = fill(t.exported, [name.clone()])
+        s.show_toast(if s.is_simplified { "$text ${t.pdf_simplified}" } else { text }, .None)
     }
 }
 

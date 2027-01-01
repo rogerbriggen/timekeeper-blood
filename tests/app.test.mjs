@@ -543,6 +543,31 @@ test('PDF', async () => {
     assert.match(b.html, /class='toast'/);
 });
 
+test('the app says if the PDF does not have all characters of the notes', async () => {
+    const hint = /PDF kann einige Zeichen/;
+    const b = await Browser.open();
+    b.click('add-timestamp');
+    b.submit({ date: '2026-12-23', time: '08:00', note: 'Zu\u0308rich 12 €' });
+    b.click('add-timestamp');
+    b.submit({ date: '2026-11-23', time: '08:00', note: 'Привет' });
+    for (const [month, expected] of [['12', false], ['11', true], ['12', false]]) {
+        b.open(`#/month/2026-${month}-23`);
+        b.click('month-pdf');
+        assert.match(b.html, /class='toast'/);
+        assert.equal(hint.test(b.html), expected, month);
+    }
+    assert.match(pdfPages(b.file.content).join(''), /Z\xfcrich 12 \x80/);
+
+    b.open('#/export');
+    b.change('from', '2026-11-01');
+    for (const [format, expected] of [['pdf', true], ['xlsx', false], ['pdf', true], ['csv', false], ['json', false]]) {
+        b.change('format', format);
+        b.submit({});
+        assert.match(b.html, /class='success'/);
+        assert.equal(hint.test(b.html), expected, format);
+    }
+});
+
 // --- Import ---
 
 test('a JSON export can be imported in an empty browser', async () => {

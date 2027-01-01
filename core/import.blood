@@ -63,6 +63,13 @@ priv fn read_file(file: [u8], current: Vec<Entry>, settings: Settings) -> Result
                 if kind.is_empty() || is_known_kind(kind) { bad += 1 } else { unknown += 1 }
             }
             .Some(entry) => {
+                // This app and the original give every entry a UUID. Only files are checked, so that nothing which is
+                // stored already disappears.
+                let .Some(id) = (try std.Uuid.parse(entry.id)).ok() else {
+                    bad += 1
+                    continue
+                }
+                entry.id = id.text()
                 let known = if found.get_view(entry.id) is .Some(other) { other.modified } else { here.lookup(entry.id) ?? -1 }
                 if entry.modified > known {
                     let _ = found.put(entry.id.clone(), entry)

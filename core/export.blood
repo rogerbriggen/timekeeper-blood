@@ -20,14 +20,14 @@ pub fn instant_text(ms: i64) -> str {
     "${iso(day)}T${clock(in_day / 60_000)}:${two(rest / 1000)}.$padded"
 }
 
-/// RFC 4180 with `;` as separator. The note is the only field which can differ from the entry, see
-/// `neutralize_formula`; the JSON export contains it unchanged.
+/// RFC 4180 with `;` as separator. Only the id and the note can differ from the entry, see `neutralize_formula`;
+/// the JSON export contains them unchanged.
 pub fn export_csv(entries: Vec<Entry>) -> Vec<u8> {
     let out = ""
     out.push("id;kind;date;time;utcOffset;durationMinutes;note;modifiedAt;inactive;days\r\n")
     for e in entries {
         let days = ""
-        out.push(e.id)
+        push_foreign_text(mut out, e.id)
         match e.value {
             .At(stamp) => {
                 out.push(";Timestamp;${iso(e.day)};${clock(stamp.minute())};${offset_text(stamp.offset)};;")
@@ -41,7 +41,7 @@ pub fn export_csv(entries: Vec<Entry>) -> Vec<u8> {
             }
             .Dismissed(warning) => out.push(";${warning.id()};${iso(e.day)};;;;")
         }
-        push_csv_field(mut out, neutralize_formula(e.note))
+        push_foreign_text(mut out, e.note)
         out.push(";${instant_text(e.modified)}Z;${e.inactive};$days\r\n")
     }
     let bytes = UTF8_MARK.to_vec()
@@ -49,19 +49,46 @@ pub fn export_csv(entries: Vec<Entry>) -> Vec<u8> {
     bytes
 }
 
-/// Puts an apostrophe before a note which a spreadsheet could run as a formula. Quoting does not prevent
-/// that, and a note can come from a foreign link. The other fields are generated here and must stay readable
-/// as numbers.
-priv fn neutralize_formula(note: str) -> str {
-    if note.is_empty() { return "" }
-    let head = note.byte(0)
-    let risky = head == '\t' || head == '\r' || head == '\n'
-    // Spreadsheets can skip leading white space, and treat the full-width forms like the ASCII characters.
-    let start = note.trim()
-    for sign in ["=", "+", "-", "@", "\u{ff1d}", "\u{ff0b}", "\u{ff0d}", "\u{ff20}"] {
-        if start.starts_with(sign) { risky = true }
+/// A note can come from a foreign link, and an id from a file which was imported. The other fields are generated
+/// here and must stay readable as numbers.
+priv fn push_foreign_text(mut out: str, text: str) { push_csv_field(mut out, neutralize_formula(text)) }
+
+/// Puts an apostrophe before everything which a spreadsheet could run as a formula. Quoting does not prevent that.
+/// Depending on its language, a spreadsheet splits this file at commas or tabs instead of `;`, and then the quotes
+/// do not hold a field together either. So a formula can also begin after one of these or on a new line.
+priv fn neutralize_formula(text: str) -> str {
+    if text.is_empty() { return "" }
+    let head = text.byte(0)
+    let out = if head == '\t' || head == '\r' || head == '\n' { "'" } else { "" }
+    // What a spreadsheet can skip at the start of a cell, as long as nothing else has followed.
+    let skipped = ""
+    let at_start = true
+    for c in text.chars() {
+        let code: u32 = c
+        let separates = code == 0x2c || code == 0x09 || code == 0x0a || code == 0x0d
+        if at_start && !separates {
+            if code == 0x22 || code <= 0x20 {
+                skipped.push_char(c)
+                continue
+            }
+            if is_formula_sign(code) { out.push("'") }
+            at_start = false
+        }
+        out.push(skipped)
+        skipped = ""
+        out.push_char(c)
+        if separates { at_start = true }
     }
-    if risky { "'$note" } else { note.clone() }
+    out.push(skipped)
+    out
+}
+
+/// `=`, `+`, `-`, `@` and their full-width forms, which spreadsheets treat like the ASCII characters.
+priv fn is_formula_sign(code: u32) -> bool {
+    match code {
+        0x3d | 0x2b | 0x2d | 0x40 | 0xff1d | 0xff0b | 0xff0d | 0xff20 => true
+        _ => false
+    }
 }
 
 priv fn push_csv_field(mut out: str, field: str) {
@@ -166,8 +193,8 @@ priv fn read_fields(at: std.json.Cursor) -> Option<Entry> fails { std.json.Bad }
             Value.At(stamp)
         }
         "Duration" => Value.Amount(at.i64_or("durationMinutes", 0)?)
-        "Vacation" => Value.Off { kind: .Vacation, days: read_days(at)? }
-        "Holiday" => Value.Off { kind: .Holiday, days: read_days(at)? }
+        "Vacation" => Value.Off { kind: .Vacation, days: read_days(at, 1.0)? }
+        "Holiday" => Value.Off { kind: .Holiday, days: read_days(at, 1.0)? }
         "NoEntriesDismissed" => Value.Dismissed(.NoEntries)
         "NoBreakDismissed" => Value.Dismissed(.NoBreak)
         _ => return .None
@@ -190,9 +217,9 @@ pub fn is_known_kind(kind: str) -> bool {
     false
 }
 
-/// In hundredths; -1 if it is damaged.
-priv fn read_days(at: std.json.Cursor) -> i64 fails { std.json.Bad } {
-    let days = at.f64_or("days", 1.0)?
+/// In hundredths; -1 if it is damaged. `missing` counts if the file does not say how many.
+priv fn read_days(at: std.json.Cursor, missing: f64) -> i64 fails { std.json.Bad } {
+    let days = at.f64_or("days", missing)?
     if days >= 0.0 && days <= 366.0 { (days * 100.0 + 0.5).to_i64() } else { -1 }
 }
 
@@ -247,22 +274,29 @@ pub fn read_settings(at: std.json.Cursor, base: Settings) -> Settings {
         let items = list
         while (try items.next_elem()).ok() is .Some(.Some(item)) {
             let year = (try item.i64_or("year", 0)).ok() ?? 0
-            let days = (try read_days(item)).ok() ?? -1
+            // Without a number the allowance stays as it is; only an entry is a whole day then.
+            let days = (try read_days(item, -1.0)).ok() ?? -1
             if year >= MIN_YEAR.to_i64() && year <= MAX_YEAR.to_i64() && days >= 0 { settings.set_allowance(year, .Some(days)) }
         }
     }
     settings
 }
 
+/// `.None` if there are none or one of the names is unknown. An empty list is valid: every day can be switched off.
 priv fn read_workdays(work: std.json.Cursor) -> Option<Vec<bool>> fails { std.json.Bad } {
     let .Some(list) = work.opt_field("workdays")? else { return .None }
     let days: Vec<bool> = [false, false, false, false, false, false, false]
     let items = list
     while items.next_elem()? is .Some(item) {
         let name = item.as_str()?
+        let known = false
         for i in 0..ENGLISH_DAYS.len() {
-            if ENGLISH_DAYS[i] == name { days[i] = true }
+            if ENGLISH_DAYS[i] == name {
+                days[i] = true
+                known = true
+            }
         }
+        if !known { return .None }
     }
     .Some(days)
 }

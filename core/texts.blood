@@ -135,6 +135,7 @@ pub struct Texts {
     pub pdf_inactive_omitted: str
     pub pdf_page: str
     pub pdf_period_total: str
+    pub pdf_simplified: str
     pub pdf_times: str
     pub pdf_title: str
     pub pdf_title_range: str
@@ -386,6 +387,7 @@ priv fn english() -> Texts {
         pdf_inactive_omitted: "Inactive timestamps not included: {0}"
         pdf_page: "Page {0} of {1}"
         pdf_period_total: "Total {0} – {1}"
+        pdf_simplified: "The PDF cannot show some characters of the notes and has similar ones or question marks instead. Excel, CSV and JSON have all characters."
         pdf_times: "Times"
         pdf_title: "Working time {0}"
         pdf_title_range: "Working time {0} – {1}"
@@ -607,6 +609,7 @@ priv fn german() -> Texts {
         pdf_inactive_omitted: "Nicht enthaltene inaktive Zeitstempel: {0}"
         pdf_page: "Seite {0} von {1}"
         pdf_period_total: "Total {0} – {1}"
+        pdf_simplified: "Das PDF kann einige Zeichen der Notizen nicht darstellen und enthält dafür ähnliche Zeichen oder Fragezeichen. Excel, CSV und JSON enthalten alle Zeichen."
         pdf_times: "Zeiten"
         pdf_title: "Arbeitszeit {0}"
         pdf_title_range: "Arbeitszeit {0} – {1}"

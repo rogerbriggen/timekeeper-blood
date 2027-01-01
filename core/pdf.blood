@@ -114,6 +114,16 @@ pub struct ReportInfo {
     pub created: Stamp
 }
 
+/// Whether the PDF has the notes of these days exactly as they were entered, see `encode_text`.
+pub fn has_exact_notes(period: Period) -> bool {
+    for d in period.days {
+        for e in d.stamps { if !is_encodable(e.note) { return false } }
+        for e in d.amounts { if !is_encodable(e.note) { return false } }
+        for e in d.absences { if !is_encodable(e.note) { return false } }
+    }
+    true
+}
+
 /// `facts` follow after the last table.
 pub fn export_pdf(period: Period, facts: Vec<Fact>, info: ReportInfo, t: Texts, l: Locale) -> Vec<u8> {
     let parts = parts_of(period)

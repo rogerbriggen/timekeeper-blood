@@ -85,6 +85,8 @@ What the app has to do, beyond what the other sections describe. Changes must ke
 - Up to 31 days stay together on one page, also if they belong to two months.
 - If a month has many notes, its table is set tighter so that it still fits on its page. Nothing is ever left out: only if a month does not
   fit in the smallest size, it continues on another page.
+- The fonts of the PDF have the letters of the languages in Western Europe. Of other letters with accents it shows the plain letter, and
+  instead of everything else, for example Cyrillic letters or emoji, a question mark. The app says so after the export if that affects a note.
 
 ### Builds
 

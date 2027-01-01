@@ -133,7 +133,7 @@ Needs Blood in the version of `workspace.blood`, Clang, `wasm-ld` (package `lld`
 blood check && blood lint && blood test   # the Blood code
 node build.mjs                            # builds the app into dist/
 node build-linux.mjs                      # packs it as a program for Linux into dist-linux/, only on Linux
-node --test                               # tests the compiled module and the program for Linux
+node --test                               # tests the compiled module and the program for Linux, and which version an update takes
 node serve.mjs                            # http://localhost:8080/
 ```
 
@@ -143,12 +143,16 @@ node serve.mjs                            # http://localhost:8080/
 
 | What | How it is updated |
 | --- | --- |
-| Blood and its packages | [`update-blood.yml`](.github/workflows/update-blood.yml) opens a pull request every day if there is a new release |
+| Blood and its packages | [`update-blood.yml`](.github/workflows/update-blood.yml) looks every day for a new release which is at least 3 days old, and opens a pull request |
 | GitHub Actions | Dependabot opens a pull request |
 | Node.js, Clang and `lld` in the CI | Nothing to do: every run takes the latest LTS version of Node.js and the packages of `ubuntu-latest` |
 | Bloodshot, only for the video | By hand |
 
-`./update-blood.sh` does the same for Blood on your computer, in Linux or WSL. Blood changes its language before 1.0, so a pull request can
+The 3 days are the same as for the GitHub Actions: a release which is broken or withdrawn should not get here. Blood never goes back to an
+older version because of them.
+
+`./update-blood.sh` does the same for Blood on your computer, in Linux or WSL. `./update-blood.sh 0` does not wait and takes the latest
+release. Blood changes its language before 1.0, so a pull request can
 fail in the CI and need changes to the code. The workflow needs *Settings > Actions > General > Allow GitHub Actions to create and approve pull
 requests* once.
 
@@ -162,7 +166,7 @@ The about page shows the version from `core/package.blood`, the build date and t
 | `wasm/` | The functions which the module exports, and the time zone which it imports |
 | `server/` | The program for Linux, a web server for the files of the app |
 | `web/` | The shell in plain JavaScript: storage, updating the page, saving files, service worker |
-| `tests/` | Tests of the compiled module and of the program for Linux with Node.js |
+| `tests/` | Tests of the compiled module, of the program for Linux and of `update-blood.sh` with Node.js |
 | `video/` | The video on the about page, its source and what it needs. The app loads it only when it is played |
 
 The browser sends every event as JSON to the module and gets back the page as HTML and what else to do. A change is stored first and shown

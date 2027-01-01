@@ -58,7 +58,7 @@ test "an entry is the same after it was stored and read" {
         entry.inactive = true
         entry.modified = NOW_MS + 45
         for e in [entry, hours("2026-12-24", -90), absence("2026-12-25", .Holiday, FULL_DAY), absence("2026-12-28", .Vacation, HALF_DAY),
-            dismissed("2026-12-23", .NoEntries), dismissed("2026-12-23", .NoBreak)] {
+            dismissed("2026-12-23", .NoEntries), dismissed("2026-12-23", .NoBreak), dismissed("2026-12-23", .Incomplete)] {
             let text = std.bytes.of_str(entry_json(e))
             assert read_entry(std.json.Cursor.new(text)) == .Some(e.clone())
         }

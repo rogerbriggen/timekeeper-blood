@@ -14,7 +14,7 @@ visit the app also works offline and can be installed.
 - Stamp in and out, add or edit timestamps and hours, with undo
 - Day, week and month with target and difference
 - Vacation and public holidays, as whole or half days, with a vacation allowance per year and its balance
-- Warnings for workdays without entries or without a break, which a click dismisses
+- Warnings for workdays without entries or without a break and for days with a missing timestamp, which a click dismisses
 - Reports as Excel and PDF with one page for each month, raw data as CSV
 - Backup of everything as JSON, which can be imported again, also from the original timekeeper
 - German and English, light and dark
@@ -60,12 +60,14 @@ What the app has to do, beyond what the other sections describe. Changes must ke
 
 - A workday gets a warning if nothing is recorded on it, so neither a timestamp which counts nor hours.
 - A workday with a target of more than 5 hours gets a warning if it has only 2 timestamps, because the break is missing.
-- The target is that after vacation and public holidays. A day whose target is 0 never gets a warning.
+- A day with an odd number of timestamps which count gets a warning, because one is missing and the last one counts as zero. This holds for every
+  day, also for a weekend, vacation or a public holiday.
+- The target is that after vacation and public holidays. A day whose target is 0 never gets one of the first two warnings.
 - Only past days get one: today is not over yet. Days before the first entry ever recorded do not get one either.
 - The day, the week, the month and the PDF show the warnings.
 - A click on the warning dismisses it for this day. That can be undone, and the day offers to show it again. A dismissed warning is not in the
   PDF.
-- Only this warning is dismissed: if the day later gets the other one, it is shown.
+- Only this warning is dismissed: if the day later gets another one, it is shown.
 - Dismissed warnings are stored like entries, so they are in the JSON backup.
 
 ### Several windows
@@ -127,7 +129,7 @@ end of its period. What is left at the end of a year does not move to the next o
 ```
 
 The kinds are `Timestamp` (with `timestamp` and `isInactive`), `Duration` (with `durationMinutes`), `Vacation` and `Holiday` (with `days`), and
-`NoEntriesDismissed` and `NoBreakDismissed` for the [warnings](#warnings) which are dismissed on this date.
+`NoEntriesDismissed`, `NoBreakDismissed` and `IncompleteDismissed` for the [warnings](#warnings) which are dismissed on this date.
 `from` and `to` limit the entries, but the settings are always complete. The `id` of an entry is a UUID, for example
 `01a2a83e-87c0-7007-8000-000000010000`; the import leaves out and counts entries with another one as damaged. So that the format can grow:
 

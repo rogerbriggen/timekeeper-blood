@@ -243,6 +243,7 @@ pub fn warning_text(warning: Warning, t: Texts) -> str {
     match warning {
         .NoEntries => t.warning_no_entries.clone()
         .NoBreak => t.warning_no_break.clone()
+        .Incomplete => t.warning_incomplete.clone()
     }
 }
 

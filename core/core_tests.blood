@@ -290,6 +290,32 @@ test "a past workday without work or without a break gets a warning" {
     }
 }
 
+test "a past day with an odd number of timestamps gets a warning, also without a target" {
+    provide { Zone.Zurich } {
+        // A Wednesday and a Sunday.
+        for day in ["2026-12-23", "2026-12-20"] {
+            let stamps: Vec<Entry> = [at(day, "08:00")]
+            assert one_day(day, stamps).warning == .Some(.Incomplete)
+            stamps.push(at(day, "12:00"))
+            assert one_day(day, stamps).warning != .Some(.Incomplete)
+            stamps.push(at(day, "13:00"))
+            assert one_day(day, stamps).warning == .Some(.Incomplete)
+            stamps.push(hours(day, 60))
+            stamps.push(absence(day, .Holiday, FULL_DAY))
+            assert one_day(day, stamps).warning == .Some(.Incomplete)
+            stamps.push(dismissed(day, .NoBreak))
+            assert one_day(day, stamps).open_warning() == .Some(.Incomplete)
+            stamps.push(dismissed(day, .Incomplete))
+            assert one_day(day, stamps).open_warning() == .None
+        }
+        // An inactive timestamp does not count, and neither today nor the future is over.
+        let reminder = at("2026-12-20", "08:00")
+        reminder.inactive = true
+        assert one_day("2026-12-20", [reminder]).warning == .None
+        for open in ["2026-12-24", "2026-12-28"] { assert one_day(open, [at(open, "08:00")]).warning == .None }
+    }
+}
+
 test "two timestamps are enough up to a target of five hours" {
     provide { Zone.Zurich } {
         let day = d("2026-12-23")

@@ -1,4 +1,4 @@
-# Opens a pull request if there is a new release of Blood, because Dependabot does not know Blood.
+# Opens a pull request if there is a new release of Blood which is at least 3 days old, because Dependabot does not know Blood.
 
 name: Update Blood
 
@@ -30,6 +30,8 @@ jobs:
 
       - name: Update Blood
         id: update
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           ./update-blood.sh
           if ! git diff --quiet; then

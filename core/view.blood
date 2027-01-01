@@ -119,6 +119,7 @@ priv fn problem_text(problem: Problem, t: Texts) -> str {
         .Export => t.error_export.clone()
         .Import => t.error_import.clone()
         .ImportNewer => t.error_import_newer.clone()
+        .ImportTooLarge => t.error_import_too_large.clone()
         .AbsenceRange => t.error_absence_range.clone()
         .NothingToMark => t.error_nothing_to_mark.clone()
         .LinkDate => t.add_invalid_date.clone()

@@ -295,6 +295,42 @@ test('only the version which the dialog shows is deleted', async () => {
     }
 });
 
+test('the dialog does not change an entry which an import in another window has made something else of', async () => {
+    const entry = { ...stamp('2026-12-24', '08:00'), id: '01a2a83e-87c0-7007-8000-000000000001' };
+    const kinds = {
+        Timestamp: entry,
+        Duration: { ...entry, kind: 'Duration', timestamp: null, durationMinutes: 60 },
+        Vacation: { ...entry, kind: 'Vacation', timestamp: null, days: 1 },
+        NoEntriesDismissed: { ...entry, kind: 'NoEntriesDismissed', timestamp: null },
+    };
+    const fields = {
+        Timestamp: { date: '2026-12-23', time: '09:00', note: 'x' },
+        Duration: { date: '2026-12-23', duration: '2:00', sign: 'plus', note: 'x' },
+        Vacation: { date: '2026-12-23', kind: 'vacation', part: 'half', note: 'x' },
+    };
+    for (const before of Object.keys(fields)) {
+        for (const after of Object.keys(kinds).filter(kind => kind !== before)) {
+            const b = await Browser.open();
+            b.entries.set(entry.id, kinds[before]);
+            b.reload();
+            b.click('edit');
+            const imported = { ...kinds[after], modifiedAt: '2026-12-24T13:00:00.000+00:00' };
+            b.entries.set(entry.id, imported);
+            b.reload();
+            b.submit(fields[before]);
+            assert.deepEqual(b.list, [imported], `${before} to ${after}`);
+            assert.match(b.html, /role='alert'>[^<]*anderen Fenster/);
+            if (fields[after]) {
+                // The dialog is that of the new kind now.
+                b.submit(fields[after]);
+                assert.deepEqual([b.list[0].kind, b.list[0].date, b.list[0].note], [after, '2026-12-23', 'x']);
+            } else {
+                assert.doesNotMatch(b.html, /<dialog/);
+            }
+        }
+    }
+});
+
 test('undo removes what this window has changed, but not what another one has', async () => {
     for (const isTold of [true, false]) {
         const a = await Browser.open({ languages: 'en' });
@@ -631,6 +667,17 @@ test('an entry with another id which is stored already stays', async () => {
     assert.deepEqual([b.list[0].id, b.list[0].timestamp], ['old', '2026-12-24T09:00:00+01:00']);
 });
 
+test('an entry which was changed before 1970 is damaged, and not taken for one which is here already', async () => {
+    const b = await Browser.open({ hash: '#/export' });
+    const times = ['1970-01-01T00:00:00.001+00:00', '1970-01-01T00:00:00.000+00:00', '1969-12-31T23:59:59.999+00:00', '1950-01-01T00:00:00+00:00'];
+    const entries = times.map((modifiedAt, i) => ({ ...stamp('2026-12-24', '08:00'), id: `01a2a83e-87c0-7007-8000-00000000000${i}`, modifiedAt }));
+    b.send({ type: 'import', text: JSON.stringify({ formatVersion: 1, entries }) });
+    assert.match(b.html, /Neu: 1, geändert: 0, unverändert: 0/);
+    assert.match(b.html, /ausgelassen werden: 3</);
+    b.click('import');
+    assert.deepEqual(b.list.map(e => e.modifiedAt), times.slice(0, 1));
+});
+
 test('settings in a file which cannot be read change nothing', async () => {
     const b = await Browser.open({ hash: '#/settings' });
     b.change('vacation-2026', '25');
@@ -663,6 +710,8 @@ test('other files are rejected, and nothing is shown as imported unless it is st
         b.send({ type: 'import', text });
         assert.match(b.html, /role='alert'>Diese Datei/, text);
     }
+    b.send({ type: 'import', text: '', tooLarge: true });
+    assert.match(b.html, /role='alert'>Diese Datei ist zu gross/);
     const text = exportAs(await withData(), 'json').toString('utf8');
     b.send({ type: 'import', text });
     b.failing = true;

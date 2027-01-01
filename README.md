@@ -73,7 +73,8 @@ What the app has to do, beyond what the other sections describe. Changes must ke
 - The app can be open in several windows. A change is only stored if nobody has changed in another one what it is based on: the version of the
   entry, or the settings. Otherwise nothing of it is stored, and the app shows the current data and a message.
 - This also holds for an import, which is based on what was there when the file was chosen.
-- The dialog only deletes the version which it shows. If there is another one by now, it shows that one first.
+- The dialog only deletes the version which it shows. If there is another one by now, it shows that one first. It does the same instead of saving
+  if the entry is of another kind by now, for example vacation instead of a timestamp.
 - Undo after adding entries also removes what the same window has changed in them since. It leaves those which another window has changed and
   says how many.
 
@@ -129,7 +130,8 @@ end of its period. What is left at the end of a year does not move to the next o
 The kinds are `Timestamp` (with `timestamp` and `isInactive`), `Duration` (with `durationMinutes`), `Vacation` and `Holiday` (with `days`), and
 `NoEntriesDismissed` and `NoBreakDismissed` for the [warnings](#warnings) which are dismissed on this date.
 `from` and `to` limit the entries, but the settings are always complete. The `id` of an entry is a UUID, for example
-`01a2a83e-87c0-7007-8000-000000010000`; the import leaves out and counts entries with another one as damaged. So that the format can grow:
+`01a2a83e-87c0-7007-8000-000000010000`; the import leaves out and counts entries with another one as damaged,
+and also those whose `modifiedAt` is not after the beginning of 1970. So that the format can grow:
 
 - New fields, settings and kinds of entries do not change `formatVersion`. The import ignores fields which it does not know, and it leaves out and
   counts entries of an unknown kind.

@@ -114,6 +114,8 @@ priv fn problem_text(problem: Problem, t: Texts) -> str {
         .Gone => t.error_gone.clone()
         .Save => t.error_save.clone()
         .Changed => t.error_changed.clone()
+        .SettingsChanged => t.error_settings_changed.clone()
+        .ImportChanged => t.error_import_changed.clone()
         .Export => t.error_export.clone()
         .Import => t.error_import.clone()
         .ImportNewer => t.error_import_newer.clone()

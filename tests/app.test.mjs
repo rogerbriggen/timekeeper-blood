@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { inflateRawSync, inflateSync } from 'node:zlib';
 import { createModule } from '../web/js/module.js';
+import { entriesOf, isCurrent } from '../web/js/store.js';
 
 const source = await WebAssembly.compile(readFileSync(process.env.WASM ?? new URL('../dist/timekeeper.wasm', import.meta.url)));
 
@@ -20,9 +21,8 @@ function zurich(minutes) {
 }
 
 class Browser {
-    entries = new Map();
-    settings = null;
-    links = [];
+    // Windows of the same browser share it, but each has to be told about changes, see "reload".
+    storage = { entries: new Map(), settings: null, settingsRevision: 0, links: [] };
     hash = '#/';
     failing = false;
     now = Date.parse('2026-12-24T14:30:00+01:00');
@@ -31,7 +31,7 @@ class Browser {
     static async open({ languages = 'de-CH', hash = '#/', from, build } = {}) {
         const browser = new Browser();
         if (from) {
-            Object.assign(browser, { entries: from.entries, settings: from.settings, links: from.links, now: from.now });
+            Object.assign(browser, { storage: from.storage, now: from.now });
             browser.#count = from.#count + 1000n;
         }
         browser.module = await createModule(source, {
@@ -45,7 +45,15 @@ class Browser {
     }
 
     get data() {
-        return { entries: [...this.entries.values()], settings: this.settings, links: this.links };
+        return { ...this.storage, entries: this.list };
+    }
+
+    get entries() {
+        return this.storage.entries;
+    }
+
+    get settings() {
+        return this.storage.settings;
     }
 
     get list() {
@@ -65,6 +73,9 @@ class Browser {
         }
         if (answer.write) {
             const ok = !this.failing && this.#write(answer.write);
+            if (!ok && !this.failing) {
+                this.reload();
+            }
             this.send({ type: 'stored', ok, changed: !ok && !this.failing });
         }
         if (file) {
@@ -72,27 +83,24 @@ class Browser {
         }
     }
 
-    #write({ id, expected, entry, entries, settings, links, linksBefore }) {
-        if (entries) {
-            const isCurrent = entries.every(e => (this.entries.has(e.id) ? Date.parse(this.entries.get(e.id).modifiedAt) : 0) === e.expected);
-            if (isCurrent) {
-                entries.forEach(e => e.entry ? this.entries.set(e.id, e.entry) : this.entries.delete(e.id));
-                this.settings = settings ?? this.settings;
-            }
-            return isCurrent;
-        }
-        if (settings) {
-            this.settings = settings;
-            return true;
-        }
-        const stored = this.entries.get(id);
-        if ((stored ? Date.parse(stored.modifiedAt) : 0) !== expected
-            || (links && JSON.stringify(linksBefore) !== JSON.stringify(this.links))) {
+    #write(change) {
+        const { entries, settingsRevision, links } = this.storage;
+        const times = new Map(this.list.map(entry => [entry.id, Date.parse(entry.modifiedAt)]));
+        if (!isCurrent(change, { times, settingsRevision, links })) {
             return false;
         }
-        entry ? this.entries.set(id, entry) : this.entries.delete(id);
-        this.links = links ?? this.links;
+        entriesOf(change).forEach(({ id, entry }) => entry ? entries.set(id, entry) : entries.delete(id));
+        if (change.settings) {
+            this.storage.settings = change.settings;
+            this.storage.settingsRevision++;
+        }
+        this.storage.links = change.links ?? links;
         return true;
+    }
+
+    // What the app does after a change in another window.
+    reload() {
+        this.send({ type: 'data', ...this.data });
     }
 
     open(hash) {
@@ -207,6 +215,50 @@ test('a change in another window is neither overwritten nor lost', async () => {
     a.send({ type: 'data', ...a.data });
     a.submit({ date: '2026-12-24', time: '14:00', note: '' });
     assert.deepEqual([a.list[0].note, a.list[0].timestamp], ['from b', '2026-12-24T14:00:00+01:00']);
+});
+
+test('settings of another window are not reverted', async () => {
+    const a = await Browser.open({ hash: '#/settings', languages: 'en' });
+    const b = await Browser.open({ from: a, hash: '#/settings', languages: 'en' });
+    a.change('vacation-2026', '25');
+    b.change('workday', '7:00');
+    assert.match(b.html, /role='alert'>The settings were changed in another window/);
+    assert.deepEqual([b.settings.vacation, b.settings.work.workdayMinutes], [[{ year: 2026, days: 25 }], 480]);
+    assert.match(b.html, /value='8:00' data-change='workday'/);
+    b.change('workday', '7:00');
+    assert.doesNotMatch(b.html, /role='alert'/);
+    b.click('workday', 4);
+    assert.deepEqual([b.settings.vacation, b.settings.work.workdayMinutes, b.settings.work.workdays.length], [[{ year: 2026, days: 25 }], 420, 4]);
+    a.reload();
+    a.change('language', 'de');
+    assert.deepEqual([a.settings.language, a.settings.work.workdayMinutes], ['de', 420]);
+});
+
+test('an import does not revert settings which were changed in another window after the file was chosen', async () => {
+    const entry = { ...stamp('2026-12-23', '08:00') };
+    const text = JSON.stringify({ formatVersion: 1, entries: [entry], settings: { language: 'en' } });
+    const a = await Browser.open({ hash: '#/export' });
+    const b = await Browser.open({ from: a, hash: '#/settings' });
+    a.send({ type: 'import', text });
+    b.change('vacation-2027', '20');
+    a.reload();
+    a.click('import');
+    assert.match(a.html, /role='alert'>In einem anderen Fenster/);
+    assert.deepEqual([a.entries.size, a.settings.vacation, a.settings.language], [0, [{ year: 2027, days: 20 }], '']);
+
+    // Without the settings of the file there is no conflict.
+    a.send({ type: 'import', text });
+    b.change('vacation-2026', '25');
+    a.reload();
+    a.click('import-settings');
+    a.click('import');
+    assert.deepEqual([a.entries.size, a.settings.vacation.length, a.settings.language], [1, 2, '']);
+    a.send({ type: 'import', text });
+    a.click('import');
+    assert.deepEqual([a.settings.vacation.length, a.settings.language], [2, 'en']);
+    a.open('#/settings');
+    a.change('workday', '7:00');
+    assert.equal(a.settings.work.workdayMinutes, 420);
 });
 
 test('links add two timestamps and then ask', async () => {

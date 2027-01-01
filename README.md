@@ -68,6 +68,12 @@ What the app has to do, beyond what the other sections describe. Changes must ke
 - Only this warning is dismissed: if the day later gets the other one, it is shown.
 - Dismissed warnings are stored like entries, so they are in the JSON backup.
 
+### Several windows
+
+- The app can be open in several windows. A change is only stored if nobody has changed in another one what it is based on: the version of the
+  entry, or the settings. Otherwise nothing of it is stored, and the app shows the current data and a message.
+- This also holds for an import, which is based on what was there when the file was chosen.
+
 ### PDF
 
 - A report which covers more than 31 days, for example "This year" and "Everything", has one page for each month with the total of the month.
@@ -129,7 +135,7 @@ The kinds are `Timestamp` (with `timestamp` and `isInactive`), `Duration` (with 
 - `formatVersion` is only raised if an older app would misunderstand a file. It then refuses the file and asks for an update.
 
 A new setting belongs into `settings_json` and `read_settings` in `core/export.blood`. The storage and the JSON file use both, so it is in the backup
-as well.
+as well. How often the settings were changed is stored next to them, only to notice changes of other windows. It is not in the file.
 
 ## Build
 

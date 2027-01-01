@@ -366,6 +366,23 @@ test('links add two timestamps and then ask', async () => {
     assert.equal(b.entries.size, 4);
 });
 
+test('a link only adds a timestamp for another day without asking if it is inactive', async () => {
+    for (const [query, asks] of [['date=2026-12-23&time=09:00', true], ['date=2026-12-25&time=09:00', true], ['date=2026-12-23&time=09:00&inactive=false', true],
+        ['date=2026-12-23&time=09:00&inactive=true', false], ['date=2026-12-24&time=09:00', false], ['time=09:00', false], ['', false]]) {
+        const b = await Browser.open({ hash: `#/add?${query}`, languages: 'en' });
+        assert.equal(b.entries.size, asks ? 0 : 1, query);
+        assert.equal(/data-action='confirm'/.test(b.html), asks, query);
+        if (asks) {
+            assert.match(b.hash, /confirm=true$/);
+            // It does not count as one which was added without asking.
+            assert.deepEqual(b.storage.links, []);
+            b.click('confirm');
+            assert.equal(b.entries.size, 1);
+            assert.equal(b.hash, `#/day/${b.list[0].date}`);
+        }
+    }
+});
+
 test('a link which asks already, or which is wrong, adds nothing', async () => {
     for (const query of ['confirm=true', 'date=2026-12-24', 'time=25:00', 'date=x&time=08:00', 'inactive=maybe', 'note=%ff', 'tim%zz=1',
         `note=${'x'.repeat(501)}`]) {

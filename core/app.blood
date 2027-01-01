@@ -372,7 +372,10 @@ priv fn State.open_link(mut s: State, query: str) needs { Zone } {
             // loaded again with the tabs of the last session.
             s.effects.go = "#/add?${if query.is_empty() { "" } else { "$query&" }}confirm=true"
             s.effects.replace = true
-            if recent.len() >= LINK_LIMIT {
+            // Nobody looks at a past day again, and another timestamp changes what all others of the day mean. An
+            // inactive one does not count.
+            let changes_other_day = !entry.inactive && entry.day != s.now.today
+            if changes_other_day || recent.len() >= LINK_LIMIT {
                 s.add = .Confirm(entry)
                 return
             }

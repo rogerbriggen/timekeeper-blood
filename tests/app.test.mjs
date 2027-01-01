@@ -261,6 +261,93 @@ test('an import does not revert settings which were changed in another window af
     assert.equal(a.settings.work.workdayMinutes, 420);
 });
 
+test('only the version which the dialog shows is deleted', async () => {
+    for (const isTold of [true, false]) {
+        const a = await Browser.open();
+        a.click('stamp');
+        const b = await Browser.open({ from: a });
+        a.click('edit');
+        b.wait(1);
+        b.click('edit');
+        b.submit({ date: '2026-12-24', time: '10:00', note: 'from b' });
+        if (isTold) {
+            a.reload();
+        }
+        a.click('dialog-delete');
+        assert.match(a.html, /<dialog[\s\S]*value='10:00'[\s\S]*value='from b'[\s\S]*role='alert'>[^<]*anderen Fenster/);
+        assert.equal(a.entries.size, 1);
+        a.click('dialog-delete');
+        assert.equal(a.entries.size, 0);
+        a.now = b.now;
+        a.click('toast-undo');
+        assert.equal(a.list[0].note, 'from b');
+
+        b.reload();
+        a.click('edit');
+        b.click('edit');
+        b.click('dialog-delete');
+        if (isTold) {
+            a.reload();
+        }
+        a.click('dialog-delete');
+        assert.equal(a.entries.size, 0);
+        assert.doesNotMatch(a.html, /<dialog|role='alert'/);
+    }
+});
+
+test('undo removes what this window has changed, but not what another one has', async () => {
+    for (const isTold of [true, false]) {
+        const a = await Browser.open({ languages: 'en' });
+        a.click('stamp');
+        a.now += 1000;
+        a.click('edit');
+        a.submit({ date: '2026-12-24', time: '14:30', note: 'from a' });
+        const b = await Browser.open({ from: a });
+        a.click('toast-undo');
+        assert.equal(a.entries.size, 0);
+
+        a.click('add-absence');
+        a.submit({ kind: 'vacation', date: '2026-12-24', until: '2026-12-30', part: 'full', note: '' });
+        b.reload();
+        b.now += 2000;
+        b.click('edit');
+        b.submit({ kind: 'vacation', date: '2026-12-24', part: 'half', note: 'from b' });
+        b.open('#/day/2026-12-25');
+        b.click('edit');
+        b.click('dialog-delete');
+        if (isTold) {
+            a.reload();
+            // A change on top of that of the other window does not make it one of this window.
+            a.now += 3000;
+            a.click('edit');
+            a.submit({ kind: 'vacation', date: '2026-12-24', part: 'half', note: 'from b and a' });
+        }
+        a.click('toast-undo');
+        assert.deepEqual(a.list.map(e => [e.date, e.days]), [['2026-12-24', 0.5]]);
+        assert.match(a.html, /class='toast'[^>]*><span>Changed in the meantime and therefore not removed: 1</);
+        assert.doesNotMatch(a.html, /role='alert'/);
+    }
+});
+
+test('undo counts all kept entries, also if another one is changed at the same moment', async () => {
+    const a = await Browser.open({ languages: 'en' });
+    a.click('add-absence');
+    a.submit({ kind: 'vacation', date: '2026-12-24', until: '2026-12-30', part: 'full', note: '' });
+    const b = await Browser.open({ from: a });
+    const change = date => {
+        b.open(`#/day/${date}`);
+        b.now += 1000;
+        b.click('edit');
+        b.submit({ kind: 'vacation', date, part: 'half', note: '' });
+    };
+    change('2026-12-24');
+    a.reload();
+    change('2026-12-25');
+    a.click('toast-undo');
+    assert.deepEqual(a.list.map(e => e.date), ['2026-12-24', '2026-12-25']);
+    assert.match(a.html, /not removed: 2</);
+});
+
 test('links add two timestamps and then ask', async () => {
     let b = await Browser.open({ hash: '#/add?time=08:15&note=a%20b' });
     assert.equal(b.list[0].timestamp, '2026-12-24T08:15:00+01:00');

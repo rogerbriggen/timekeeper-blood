@@ -1,7 +1,7 @@
 /// Timekeeper without the browser: model, calculation, export, texts, pages and the state of the app.
 Package {
     name: "timekeeper"
-    version: "0.5.2"
+    version: "0.5.3"
     deps: [Dep { name: "zip", source: .Blood, caps: [] }]
     caps: []
 }

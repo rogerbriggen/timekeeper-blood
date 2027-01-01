@@ -98,6 +98,8 @@ What the app has to do, beyond what the other sections describe. Changes must ke
 | `#/add?inactive=true` | an inactive timestamp, which counts only after it was activated |
 
 Links add at most 2 timestamps within 15 minutes without asking, because the app cannot tell a foreign link from one of yours.
+For the same reason the app always asks before a link adds an active timestamp for another day than today: it would change the hours of a day at
+which you may not look again.
 
 ## Vacation and public holidays
 
